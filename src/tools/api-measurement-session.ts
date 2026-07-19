@@ -193,7 +193,8 @@ export async function executeApiMeasurementSession(
         const beforeCount = beforeMeasurements.length;
 
         // Trigger measurement
-        const measureResult = await client.executeMeasureCommand('Measure');
+        const commands = await (client.getMeasureCommands?.() ?? Promise.resolve([]));
+        const measureResult = await client.executeMeasureCommand(commands.includes('SPL') ? 'SPL' : 'Measure');
 
         // Handle 403 status: Pro license required
         if (measureResult.status === 403) {

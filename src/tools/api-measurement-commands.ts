@@ -21,8 +21,11 @@ export const ApiMeasurementCommandsInputSchema = z.object({
   command: z.string().optional()
     .describe('Command to execute (for execute action)'),
 
-  parameters: z.array(z.string()).optional()
-    .describe('Parameters for the command (for execute action)')
+  parameters: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
+    .describe('Keyed command parameters (for execute action)'),
+
+  result_url: z.string().url().optional()
+    .describe('Optional callback URL for long-running commands')
 });
 
 export type ApiMeasurementCommandsInput = z.infer<typeof ApiMeasurementCommandsInputSchema>;
@@ -82,7 +85,8 @@ export async function executeApiMeasurementCommands(input: ApiMeasurementCommand
         const result = await client.executeMeasurementCommand(
           validated.measurement_uuid,
           validated.command,
-          validated.parameters
+          validated.parameters,
+          validated.result_url
         );
 
         return {

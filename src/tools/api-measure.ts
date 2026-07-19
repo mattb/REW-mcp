@@ -51,7 +51,7 @@ export interface ApiMeasureResult {
     level_unit?: string;
     sweep_start_hz?: number;
     sweep_end_hz?: number;
-    sweep_length?: number;
+    sweep_length?: number | string;
   };
   available_commands?: string[];
   pro_license_required?: boolean;
@@ -162,7 +162,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         }
 
         // Trigger sweep measurement
-        const result = await client.executeMeasureCommand('Measure');
+        const commands = await client.getMeasureCommands();
+        const result = await client.executeMeasureCommand(commands.includes('SPL') ? 'SPL' : 'Measure');
 
         if (!result.success) {
           // Check if it's a pro license issue

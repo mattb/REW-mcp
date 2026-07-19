@@ -10,7 +10,14 @@ import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { type REWClientLike, type SweepConfig } from '../api/schemas.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import { tuiEventBus } from '../events/index.js';
+
+async function executeSweepCommand(client: REWClientLike): Promise<unknown> {
+  const commands = await (client.getMeasureCommands?.() ?? Promise.resolve([]));
+  const command = commands.includes('SPL') ? 'SPL' : 'Measure';
+  return client.executeMeasureCommand(command);
+}
 
 // Input schema for workflow
 export const ApiMeasureWorkflowInputSchema = z.object({
@@ -19,6 +26,7 @@ export const ApiMeasureWorkflowInputSchema = z.object({
     'check_levels',    // Check input/output levels
     'calibrate_level', // Auto-calibrate to target SPL
     'measure',         // Execute a measurement
+    'measure_atomic',  // Execute and restore an isolated measurement
     'measure_sequence', // Execute multiple measurements
     'get_status'       // Get current workflow status
   ]).describe('Workflow action to perform'),
@@ -47,8 +55,15 @@ export const ApiMeasureWorkflowInputSchema = z.object({
       .describe('Sweep end frequency'),
     target_spl_db: z.number().min(60).max(100).optional()
       .describe('Target SPL for auto-calibration (e.g., 75 dB)'),
-    output_channel: z.enum(['left', 'right', 'both']).default('left')
-      .describe('Output channel for measurement')
+    output_channel: z.string().default('left')
+      .describe('REW output channel, with left/right/both accepted as shorthands'),
+    metadata: z.object({
+      run_id: z.string().min(1),
+      condition_id: z.string().min(1),
+      label: z.string().optional(),
+      notes: z.string().optional(),
+      variables: z.record(z.union([z.string(), z.number(), z.boolean()])).default({})
+    }).optional()
   }).optional(),
 
   // Sequence options (for measure_sequence)
@@ -78,6 +93,14 @@ export interface WorkflowStatus {
   pro_features: boolean;
   mic_calibrated: boolean;
   cal_sensitivity_db?: number;
+  audio_driver?: string;
+  output_channel?: string;
+  output_channels?: string[];
+  timing_reference?: unknown;
+  output_calibration?: unknown;
+  protection_options?: unknown;
+  sweep_configuration?: unknown;
+  available_commands?: string[];
 }
 
 export interface MeasurementResult {
@@ -109,6 +132,14 @@ export interface ApiMeasureWorkflowResult {
   };
   measurements?: MeasurementResult[];
   warnings?: string[];
+  atomic_measurement?: {
+    measurement_uuid?: string;
+    metadata?: unknown;
+    resolved_configuration: unknown;
+    level_evidence?: unknown;
+    restoration: Record<string, boolean>;
+    process_result?: unknown;
+  };
 }
 
 /**
@@ -149,6 +180,10 @@ export async function executeApiMeasureWorkflow(
 
       case 'measure': {
         return await executeMeasurement(client, validated.measurement);
+      }
+
+      case 'measure_atomic': {
+        return await executeAtomicMeasurement(client, validated.measurement);
       }
 
       case 'measure_sequence': {
@@ -214,7 +249,15 @@ async function getWorkflowStatus(client: REWClientLike): Promise<ToolResponse<Ap
     outputDevice,
     sampleRate,
     level,
-    inputCal
+    inputCal,
+    audioDriver,
+    outputChannel,
+    outputChannels,
+    timingReference,
+    outputCalibration,
+    protectionOptions,
+    sweepConfiguration,
+    availableCommands
   ] = await Promise.all([
     client.listMeasurements(),
     client.getBlockingMode(),
@@ -222,7 +265,15 @@ async function getWorkflowStatus(client: REWClientLike): Promise<ToolResponse<Ap
     client.getJavaOutputDevice(),
     client.getSampleRate(),
     client.getMeasureLevel(),
-    client.getInputCalibration()
+    client.getInputCalibration(),
+    client.getAudioDriver?.() ?? Promise.resolve(undefined),
+    client.getJavaOutputChannel?.() ?? Promise.resolve(undefined),
+    client.getJavaOutputChannels?.() ?? Promise.resolve([]),
+    client.getTimingReference?.() ?? Promise.resolve(undefined),
+    client.getOutputCalibration?.() ?? Promise.resolve(undefined),
+    client.getMeasureProtectionOptions?.() ?? Promise.resolve(undefined),
+    client.getSweepConfig?.() ?? Promise.resolve(undefined),
+    client.getMeasureCommands?.() ?? Promise.resolve([])
   ]);
 
   const levelData = level as { level?: number; value?: number; unit?: string } | undefined;
@@ -239,7 +290,15 @@ async function getWorkflowStatus(client: REWClientLike): Promise<ToolResponse<Ap
     measurement_count: measurements?.length || 0,
     pro_features: false, // Will be detected on first measure attempt
     mic_calibrated: !!(calData?.calDataAllInputs?.calFilePath),
-    cal_sensitivity_db: calData?.calDataAllInputs?.dBFSAt94dBSPL
+    cal_sensitivity_db: calData?.calDataAllInputs?.dBFSAt94dBSPL,
+    audio_driver: audioDriver,
+    output_channel: outputChannel,
+    output_channels: outputChannels,
+    timing_reference: timingReference,
+    output_calibration: outputCalibration,
+    protection_options: protectionOptions,
+    sweep_configuration: sweepConfiguration,
+    available_commands: availableCommands
   };
 
   tuiEventBus.emit('workflow:device_status', {
@@ -499,7 +558,7 @@ async function executeMeasurement(
 
   // Execute measurement
   const startTime = Date.now();
-  const result = await client.executeMeasureCommand('Measure') as { success: boolean; status: number; data?: unknown };
+  const result = await executeSweepCommand(client) as { success: boolean; status: number; data?: unknown };
   const duration = Date.now() - startTime;
 
   // Check for Pro license requirement
@@ -573,6 +632,155 @@ async function executeMeasurement(
   };
 }
 
+/** Execute one measurement while restoring every REW setting changed by the call. */
+async function executeAtomicMeasurement(
+  client: REWApiClient,
+  options?: ApiMeasureWorkflowInput['measurement']
+): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
+  const restoration: Record<string, boolean> = {};
+  const warnings: string[] = [];
+  const snapshot = {
+    blocking: await client.getBlockingMode(),
+    level: await client.getMeasureLevel(),
+    sweep: await client.getSweepConfig(),
+    notes: await client.getMeasureNotes(),
+    outputChannel: await client.getJavaOutputChannel(),
+  };
+  const resolvedConfiguration: Record<string, unknown> = {};
+  let createdUuid: string | undefined;
+  let processResult: unknown;
+  let levelEvidence: unknown;
+  let failure: Error | undefined;
+
+  try {
+    const [audioStatus, inputCal, outputChannels, protectionOptions] = await Promise.all([
+      client.getAudioStatus(),
+      client.getInputCalibration(),
+      client.getJavaOutputChannels(),
+      client.getMeasureProtectionOptions(),
+    ]);
+    if (!audioStatus.enabled || !audioStatus.ready) throw new Error('REW audio is not ready');
+    const calPath = inputCal?.calDataAllInputs?.calFilePath ?? inputCal?.calibration_file;
+    if (!calPath) warnings.push('No microphone calibration file is loaded');
+    const protection = protectionOptions as { clippingAbort?: boolean; splLimitAbort?: boolean };
+    if (!protection.clippingAbort) throw new Error('REW clipping protection must be enabled');
+    if (!protection.splLimitAbort) warnings.push('REW SPL-limit protection is not enabled');
+
+    await client.startInputLevelMonitoring();
+    try {
+      levelEvidence = await client.getInputLevels('dBFS');
+    } finally {
+      await client.stopInputLevelMonitoring();
+    }
+    const peaks = (levelEvidence as { peak_levels?: number[] } | null)?.peak_levels ?? [];
+    if (peaks.some(peak => peak >= -1)) throw new Error('Input level is too close to clipping');
+
+    const aliases: Record<string, string[]> = {
+      left: ['L', 'Left'],
+      right: ['R', 'Right'],
+      both: ['L+R', 'Both'],
+    };
+    const requestedChannel = options?.output_channel ?? 'left';
+    const candidates = aliases[requestedChannel.toLowerCase()] ?? [requestedChannel];
+    const outputChannel = outputChannels.find(channel =>
+      candidates.some(candidate => channel.toLowerCase() === candidate.toLowerCase())
+    );
+    if (!outputChannel) throw new Error(`Output channel not available: ${requestedChannel}`);
+
+    const before = new Set((await client.listMeasurements()).map(measurement => measurement.uuid));
+    const level = options?.level_dbfs ?? -30;
+    const sweep: SweepConfig = {
+      startFreq: options?.start_freq_hz ?? 20,
+      endFreq: options?.end_freq_hz ?? 20000,
+    };
+    const metadata = options?.metadata;
+    const metadataLine = metadata ? `rew-mcp: ${JSON.stringify({
+      run_id: metadata.run_id,
+      condition_id: metadata.condition_id,
+      ...(metadata.label ? { label: metadata.label } : {}),
+      variables: metadata.variables,
+    })}` : undefined;
+    const notes = [options?.name, metadata?.notes, metadataLine].filter(Boolean).join('\n');
+
+    if (!await client.setBlockingMode(true)) throw new Error('Failed to enable REW blocking mode');
+    if (!await client.setMeasureLevel(level, 'dBFS')) throw new Error('Failed to set measurement level');
+    if (!await client.setSweepConfig(sweep)) throw new Error('Failed to set sweep configuration');
+    if (!await client.setJavaOutputChannel(outputChannel)) throw new Error('Failed to set output channel');
+    if (!await client.setMeasureNotes(notes)) throw new Error('Failed to set measurement notes');
+    Object.assign(resolvedConfiguration, { level_dbfs: level, output_channel: outputChannel, protection: protectionOptions, ...sweep });
+
+    const command = await executeSweepCommand(client) as { success: boolean; status: number; data?: unknown };
+    if (!command.success) {
+      if (command.status === 403) throw new Error('REW Pro license is required for automated measurements');
+      throw new Error(`Measurement failed with HTTP ${command.status}`);
+    }
+    const createdMeasurement = await client.waitForNewMeasurement(before);
+    processResult = createdMeasurement;
+    createdUuid = createdMeasurement.uuid;
+    if (notes && !await client.updateMeasurement(createdUuid, { notes })) {
+      throw new Error(`Measurement ${createdUuid} was created but its metadata could not be persisted`);
+    }
+  } catch (error) {
+    failure = error instanceof Error ? error : new Error('Unknown measurement failure');
+  } finally {
+    const restore = async (name: string, operation: () => Promise<boolean>): Promise<void> => {
+      try {
+        restoration[name] = await operation();
+      } catch {
+        restoration[name] = false;
+      }
+    };
+    await restore('notes', () => client.setMeasureNotes(snapshot.notes));
+    await restore('output_channel', () => client.setJavaOutputChannel(snapshot.outputChannel));
+    await restore('sweep', () => client.setSweepConfig(snapshot.sweep));
+    await restore('level', () => client.setMeasureLevel(snapshot.level.level, snapshot.level.unit));
+    await restore('blocking', () => client.setBlockingMode(snapshot.blocking));
+  }
+
+  const restored = Object.values(restoration).every(Boolean);
+  if (failure) {
+    return {
+      status: 'error',
+      error_type: 'measurement_error',
+      message: failure.message,
+      suggestion: restored ? 'Check REW state and measurement configuration' : 'Restore REW settings manually before another measurement',
+      data: {
+        action: 'measure_atomic',
+        success: false,
+        message: failure.message,
+        measurements: createdUuid ? [{ success: false, uuid: createdUuid, error: failure.message }] : undefined,
+        atomic_measurement: {
+          measurement_uuid: createdUuid,
+          metadata: options?.metadata,
+          resolved_configuration: resolvedConfiguration,
+          level_evidence: levelEvidence,
+          restoration,
+          process_result: processResult,
+        },
+        warnings: warnings.length ? warnings : undefined,
+      },
+    };
+  }
+  return {
+    status: 'success',
+    data: {
+      action: 'measure_atomic',
+      success: true,
+      message: `Measurement completed and REW settings ${restored ? 'restored' : 'partially restored'}`,
+      measurements: [{ success: true, uuid: createdUuid, name: options?.name }],
+      atomic_measurement: {
+        measurement_uuid: createdUuid,
+        metadata: options?.metadata,
+        resolved_configuration: resolvedConfiguration,
+        level_evidence: levelEvidence,
+        restoration,
+        process_result: processResult,
+      },
+      warnings: warnings.length ? warnings : undefined,
+    },
+  };
+}
+
 /**
  * Execute a sequence of measurements
  */
@@ -611,7 +819,7 @@ async function executeMeasurementSequence(
 
     // Execute
     const startTime = Date.now();
-    const result = await client.executeMeasureCommand('Measure') as { success: boolean; status: number };
+    const result = await executeSweepCommand(client) as { success: boolean; status: number };
     const duration = Date.now() - startTime;
 
     if (!result.success) {
