@@ -55,7 +55,7 @@ export const SweepConfigSchema = z.object({
   startFreq: z.number().optional(),
   endFreq: z.number().optional(),
   level: z.number().optional(),
-  length: z.number().optional(),
+  length: z.union([z.number(), z.string()]).optional(),
   sweepType: z.string().optional(),
   timing: z.string().optional(),
   fillSilenceWithDither: z.boolean().optional()
@@ -104,6 +104,11 @@ export interface REWClientLike {
   setJavaOutputDevice(device: string): Promise<boolean>;
   setSampleRate(rate: number): Promise<boolean>;
   getInputCalibration(): Promise<unknown>;
+  getAudioDriver?(): Promise<string>;
+  getJavaOutputChannel?(): Promise<string>;
+  getJavaOutputChannels?(): Promise<string[]>;
+  getTimingReference?(): Promise<unknown>;
+  getMeasureProtectionOptions?(): Promise<unknown>;
   getBlockingMode(): Promise<boolean>;
   setBlockingMode(enabled: boolean): Promise<boolean>;
   getMeasurementCount?(): Promise<number>;
@@ -126,7 +131,7 @@ export interface REWClientLike {
   getInputLevels(unit?: string): Promise<InputLevels | null>;
   // P1 additions
   getMeasurementCommands?(uuid: string): Promise<string[]>;
-  executeMeasurementCommand?(uuid: string, command: string, parameters?: string[]): Promise<unknown>;
+  executeMeasurementCommand?(uuid: string, command: string, parameters?: Record<string, string | number | boolean>): Promise<unknown>;
   getGroupDelay?(uuid: string, options?: unknown): Promise<unknown>;
   getDistortion?(uuid: string): Promise<unknown>;
   getSelectedMeasurement?(): Promise<string | null>;
@@ -184,9 +189,9 @@ export type WaterfallData = z.infer<typeof WaterfallSchema>;
 // RT60 data schema
 export const RT60Schema = z.object({
   frequencies_hz: z.array(z.number()),
-  t20_seconds: z.array(z.number()),
-  t30_seconds: z.array(z.number()),
-  edt_seconds: z.array(z.number())
+  t20_seconds: z.array(z.number().nullable()),
+  t30_seconds: z.array(z.number().nullable()),
+  edt_seconds: z.array(z.number().nullable())
 }).passthrough();
 
 export type RT60Data = z.infer<typeof RT60Schema>;

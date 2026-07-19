@@ -118,6 +118,20 @@ describe('REWApiClient', () => {
       expect(measurements[0].name).toBe('Left Main');
     });
 
+    it('should normalize REW keyed measurement responses', async () => {
+      server.use(
+        http.get('http://127.0.0.1:4735/measurements', () => HttpResponse.json({
+          1: { uuid: 'uuid-1', title: 'Left Main' },
+          2: { uuid: 'uuid-2', title: 'Right Main' },
+        }))
+      );
+
+      const measurements = await new REWApiClient().listMeasurements();
+
+      expect(measurements.map(measurement => measurement.uuid)).toEqual(['uuid-1', 'uuid-2']);
+      expect(measurements.map(measurement => measurement.name)).toEqual(['Left Main', 'Right Main']);
+    });
+
     it('should return empty array when no measurements exist', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements', () => {
@@ -165,6 +179,8 @@ describe('REWApiClient', () => {
 
       expect(data.uuid).toBe('test-uuid-1');
       expect(data.name).toBe('Left Main');
+      expect(data.notes).toBe('Test measurement');
+      expect(data.metadata.notes).toBe('Test measurement');
       expect(data.metadata.sample_rate_hz).toBe(48000);
     });
 
@@ -409,10 +425,9 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', () => {
           return HttpResponse.json({
-            frequencies: encodeREWFloatArray([125, 250, 500]),
-            t20: encodeREWFloatArray([0.3, 0.25, 0.2]),
-            t30: encodeREWFloatArray([0.35, 0.28, 0.22]),
-            edt: encodeREWFloatArray([0.32, 0.26, 0.21])
+            "125": { fc: 125, T20: 0.3, T30: 0.35, EDT: 0.32 },
+            "250": { fc: 250, T20: 0.25, T30: 0.28, EDT: 0.26 },
+            "500": { fc: 500, T20: 0.2, T30: 0.22, EDT: 0.21 }
           });
         })
       );
@@ -433,10 +448,7 @@ describe('REWApiClient', () => {
         http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', ({ request }) => {
           capturedUrl = request.url;
           return HttpResponse.json({
-            frequencies: encodeREWFloatArray([125]),
-            t20: encodeREWFloatArray([0.3]),
-            t30: encodeREWFloatArray([0.35]),
-            edt: encodeREWFloatArray([0.32])
+            "125": { fc: 125, T20: 0.3, T30: 0.35, EDT: 0.32 }
           });
         })
       );
@@ -445,16 +457,25 @@ describe('REWApiClient', () => {
       expect(capturedUrl).toContain('octaveFrac=3');
     });
 
+    it('should represent unavailable RT60 metrics as null', async () => {
+      server.use(http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', () =>
+        HttpResponse.json({ 125: { fc: 125, T20: 0.3, T30: null, EDT: null } })
+      ));
+
+      const rt60 = await new REWApiClient().getRT60('test-uuid');
+
+      expect(rt60.t20_seconds).toEqual([0.3]);
+      expect(rt60.t30_seconds).toEqual([null]);
+      expect(rt60.edt_seconds).toEqual([null]);
+    });
+
     it('should handle third octave format for octaveFrac', async () => {
       let capturedUrl: string | undefined;
       server.use(
         http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', ({ request }) => {
           capturedUrl = request.url;
           return HttpResponse.json({
-            frequencies: encodeREWFloatArray([125]),
-            t20: encodeREWFloatArray([0.3]),
-            t30: encodeREWFloatArray([0.35]),
-            edt: encodeREWFloatArray([0.32])
+            "125": { fc: 125, T20: 0.3, T30: 0.35, EDT: 0.32 }
           });
         })
       );
@@ -818,7 +839,8 @@ describe('REWApiClient', () => {
 
     it('should set sweep config', async () => {
       server.use(
-        http.post('http://127.0.0.1:4735/measure/sweep/configuration', () => {
+        http.put('http://127.0.0.1:4735/measure/sweep/configuration', async ({ request }) => {
+          expect(await request.json()).toEqual({ startFrequency: 10, endFrequency: 24000 });
           return HttpResponse.json({ status: 200 });
         })
       );
@@ -1034,7 +1056,7 @@ describe('REWApiClient', () => {
   describe('Additional audio methods', () => {
     it('should get audio status', async () => {
       server.use(
-        http.get('http://127.0.0.1:4735/audio', () => {
+        http.get('http://127.0.0.1:4735/audio/status', () => {
           return HttpResponse.json({
             enabled: true,
             ready: true,
