@@ -48,10 +48,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 27 tools', async () => {
+    it('should register exactly 31 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(27);
+      expect(tools).toHaveLength(31);
     });
 
     it('should register all expected tool names', async () => {
@@ -82,6 +82,10 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_api_measurement_session');
       expect(toolNames).toContain('rew_analyze_room');
       expect(toolNames).toContain('rew_optimize_room');
+      expect(toolNames).toContain('rew_api_alignment');
+      expect(toolNames).toContain('rew_api_measurement_analysis');
+      expect(toolNames).toContain('rew_api_process_measurements');
+      expect(toolNames).toContain('rew_api_room_simulator');
     });
 
     it('should have valid inputSchema for each tool', async () => {

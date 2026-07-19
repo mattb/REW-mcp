@@ -35,6 +35,10 @@ import { executeApiImport, ApiImportInputSchema } from './api-import.js';
 import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
+import { executeApiAlignment, ApiAlignmentInputSchema } from './api-alignment.js';
+import { executeApiMeasurementAnalysis, ApiMeasurementAnalysisInputSchema } from './api-measurement-analysis.js';
+import { executeApiProcessMeasurements, ApiProcessMeasurementsInputSchema } from './api-process-measurements.js';
+import { executeApiRoomSimulator, ApiRoomSimulatorInputSchema } from './api-room-simulator.js';
 
 /**
  * Register all tools with the MCP server
@@ -206,6 +210,30 @@ export function registerTools(server: Server): void {
           title: 'Real-Time Analyzer',
           description: 'Control REW Real-Time Analyzer via API. Actions: start, stop, capture, reset, configure, read_levels, read_captured, read_distortion.',
           inputSchema: zodToJsonSchema(ApiRTAInputSchema)
+        },
+        {
+          name: 'rew_api_alignment',
+          title: 'REW Alignment Tool',
+          description: 'Configure and run REW Alignment Tool operations using stable measurement UUIDs.',
+          inputSchema: zodToJsonSchema(ApiAlignmentInputSchema)
+        },
+        {
+          name: 'rew_api_measurement_analysis',
+          title: 'REW Measurement Analysis',
+          description: 'Retrieve group delay, distortion, IR windows and RT60 data for a measurement.',
+          inputSchema: zodToJsonSchema(ApiMeasurementAnalysisInputSchema)
+        },
+        {
+          name: 'rew_api_process_measurements',
+          title: 'Process REW Measurements',
+          description: 'Run REW bulk processing, averaging, alignment and arithmetic operations.',
+          inputSchema: zodToJsonSchema(ApiProcessMeasurementsInputSchema)
+        },
+        {
+          name: 'rew_api_room_simulator',
+          title: 'REW Room Simulator',
+          description: 'Read and update Room Simulator state, sources and calculated responses.',
+          inputSchema: zodToJsonSchema(ApiRoomSimulatorInputSchema)
         }
       ]
     };
@@ -325,6 +353,22 @@ export function registerTools(server: Server): void {
 
         case 'rew_api_rta':
           result = await executeApiRTA(args as any);
+          break;
+
+        case 'rew_api_alignment':
+          result = await executeApiAlignment(args as any);
+          break;
+
+        case 'rew_api_measurement_analysis':
+          result = await executeApiMeasurementAnalysis(args as any);
+          break;
+
+        case 'rew_api_process_measurements':
+          result = await executeApiProcessMeasurements(args as any);
+          break;
+
+        case 'rew_api_room_simulator':
+          result = await executeApiRoomSimulator(args as any);
           break;
 
         default:
