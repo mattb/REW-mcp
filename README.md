@@ -151,6 +151,10 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_api_calibrate_spl` | Semi-automated SPL calibration to target level |
 | `rew_api_measure` | Trigger sweeps, SPL readings, or configure measurement |
 | `rew_api_measure_workflow` | Orchestrated setup + level check + calibration + measurement |
+| `rew_api_alignment` | Alignment Tool configuration, execution, and aligned response |
+| `rew_api_measurement_analysis` | Group delay, distortion, IR windows, and RT60 data |
+| `rew_api_process_measurements` | Bulk processing, averaging, alignment, and arithmetic |
+| `rew_api_room_simulator` | Room Simulator configuration, sources, and responses |
 | `rew_api_measurement_session` | Stateful L/R/Sub measurement sequence |
 | `rew_api_generator` | Signal generator: pink noise, sweeps, tones |
 | `rew_api_spl_meter` | Live SPL metering (A/C/Z weighting, Slow/Fast/Impulse) |
@@ -249,6 +253,14 @@ npm run test:coverage # With coverage report
 npm run lint         # ESLint
 npm run dev          # Watch mode
 ```
+
+Live REW acceptance is skipped by default and requires both explicit opt-ins because it plays audible sweeps:
+
+```bash
+REW_LIVE_TEST=1 REW_ALLOW_AUDIO=1 REW_LIVE_INPUT_PATTERN='measurement input' npm run test:live
+```
+
+The live gate requires a running REW API, a Pro licence, configured playback, and a calibrated measurement microphone. It restores captured REW settings and deletes only measurements it created.
 
 ## Contributing
 

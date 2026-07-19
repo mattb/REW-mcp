@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added Alignment Tool, measurement analysis, bulk processing, and Room Simulator MCP tools.
+- Added reversible measurements with generic experimental-condition metadata.
+- Added an opt-in live REW acceptance suite for calibrated microphone measurements.
+
 ### Changed
 
+- Corrected REW command, processing, import, EQ, group-delay, and frequency-axis API handling.
 - Tightened the npm package contents to ship only public-facing documentation.
 - Updated the public docs to match the current tool and resource surface.
 - Migrated ESLint to flat config format (ESLint v10 compatibility).

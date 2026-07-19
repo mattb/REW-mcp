@@ -9,6 +9,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
 - Level checking and calibration
 - Measurement execution with proper settings
 - Result retrieval and verification
+- Atomic measurement and restoration with generic condition metadata
 
 **Important**: Sweep measurements require a REW Pro license.
 
@@ -25,7 +26,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["setup", "check_levels", "calibrate_level", "measure", "measure_sequence", "get_status"]
+      "enum": ["setup", "check_levels", "calibrate_level", "measure", "measure_atomic", "measure_sequence", "get_status"]
     },
     "setup": {
       "type": "object",
@@ -44,7 +45,17 @@ This tool provides end-to-end measurement workflow automation. It handles:
         "start_freq_hz": { "type": "number", "default": 20 },
         "end_freq_hz": { "type": "number", "default": 20000 },
         "target_spl_db": { "type": "number" },
-        "output_channel": { "type": "string", "enum": ["left", "right", "both"] }
+        "output_channel": { "type": "string" },
+        "metadata": {
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "condition_id": { "type": "string" },
+            "label": { "type": "string" },
+            "notes": { "type": "string" },
+            "variables": { "type": "object" }
+          }
+        }
       }
     },
     "sequence": {
@@ -69,6 +80,28 @@ This tool provides end-to-end measurement workflow automation. It handles:
 }
 ```
 
+## Atomic measurements
+
+`measure_atomic` snapshots the REW settings it changes, validates audio and input levels, performs one measurement, attaches generic condition metadata, and restores the snapshot even if measurement or metadata persistence fails.
+
+```json
+{
+  "action": "measure_atomic",
+  "measurement": {
+    "name": "Position 2",
+    "level_dbfs": -30,
+    "output_channel": "left",
+    "metadata": {
+      "run_id": "placement-study",
+      "condition_id": "position-2",
+      "variables": { "distance_cm": 45 }
+    }
+  }
+}
+```
+
+Metadata is appended to REW measurement notes as a deterministic `rew-mcp:` JSON line. External application changes are intentionally outside this tool.
+
 ## Actions
 
 ### get_status
@@ -86,6 +119,9 @@ Auto-calibrate output level to achieve target SPL (requires SPL meter running).
 ### measure
 Execute a single sweep measurement.
 
+### measure_atomic
+Execute a single sweep and restore the REW settings changed by the call.
+
 ### measure_sequence
 Execute multiple measurements in sequence (e.g., Left/Right speakers, multiple positions).
 
@@ -102,8 +138,8 @@ await rew_api_measure_workflow({ action: "get_status" });
 await rew_api_measure_workflow({
   action: "setup",
   setup: {
-    input_device: "UMIK-1",
-    output_device: "Universal Audio Thunderbolt",
+    input_device: "Calibrated measurement microphone",
+    output_device: "Measurement playback interface",
     sample_rate: 48000
   }
 });
