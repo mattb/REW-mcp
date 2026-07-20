@@ -45,6 +45,19 @@ describe('high-value REW API client coverage', () => {
     expect(await client.waitForProcessResult({ pollIntervalMs: 1 })).toMatchObject({ processName: 'Arithmetic' });
   });
 
+  it('keeps polling when REW returns a pending result with HTTP 200', async () => {
+    let polls = 0;
+    server.use(http.get('http://127.0.0.1:4735/measurements/process-result', () => {
+      polls += 1;
+      return HttpResponse.json(polls === 1
+        ? { processName: 'Generate RT60 ID 24', message: 'Result not yet available' }
+        : { processName: 'Generate RT60 ID 24', message: 'Completed' });
+    }));
+
+    await expect(new REWApiClient().waitForProcessResult({ pollIntervalMs: 1 })).resolves.toMatchObject({ message: 'Completed' });
+    expect(polls).toBe(2);
+  });
+
   it('handles immediate, busy, timeout, and cancelled command completion', async () => {
     let cancels = 0;
     server.use(

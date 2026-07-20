@@ -197,7 +197,10 @@ export class REWApiClient {
         throw new REWApiError('REW command cancelled', 'INTERNAL_ERROR', 499);
       }
       const response = await this.request('GET', '/measurements/process-result');
-      if (response.status === 200 && response.data) return response.data;
+      const resultPending = typeof response.data === 'object'
+        && response.data !== null
+        && (response.data as { message?: unknown }).message === 'Result not yet available';
+      if (response.status === 200 && response.data && !resultPending) return response.data;
       if (response.status !== 200 && response.status !== 202 && response.status !== 404) {
         const [errors, warnings] = await Promise.all([this.getApplicationErrors(), this.getApplicationWarnings()]);
         const detail = [...errors, ...warnings].map(item => JSON.stringify(item)).join('; ');
