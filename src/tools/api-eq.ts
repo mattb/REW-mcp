@@ -9,7 +9,6 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
-import type { EQDefaults } from '../api/schemas.js';
 
 // Input schema
 export const ApiEQInputSchema = z.object({
@@ -19,12 +18,33 @@ export const ApiEQInputSchema = z.object({
     'get_house_curve', 'set_house_curve'
   ]).describe('EQ management action to perform'),
 
-  defaults: z.unknown().optional()
+  defaults: z.object({
+    equaliser: z.object({ manufacturer: z.string(), model: z.string() }).optional(),
+    targetLevel: z.number().optional(),
+    targetSettings: z.object({}).passthrough().optional(),
+    roomCurveSettings: z.object({}).passthrough().optional(),
+    matchTargetSettings: z.object({
+      startFrequency: z.number().int(),
+      endFrequency: z.number().int(),
+      individualMaxBoostdB: z.number().int(),
+      overallMaxBoostdB: z.number().int(),
+      flatnessTargetdB: z.number().int(),
+      allowNarrowFiltersBelow200Hz: z.boolean(),
+      varyQAbove200Hz: z.boolean(),
+      allowLowShelf: z.boolean(),
+      lowShelfMin: z.number().int(),
+      lowShelfMax: z.number().int(),
+      allowHighShelf: z.boolean(),
+      highShelfMin: z.number().int(),
+      highShelfMax: z.number().int()
+    }).partial().strict().refine(settings => Object.keys(settings).length > 0,
+      'Provide at least one match target setting').optional()
+  }).passthrough().optional()
     .describe('EQ defaults configuration (for set_defaults). Composite object; provide only the keys to change: ' +
       '{ equaliser: {manufacturer, model}, targetSettings: {shape, bassManagementSlopedBPerOctave, bassManagementCutoffHz, ' +
       'lowFreqSlopedBPerOctave, lowFreqCutoffHz, lowPassCrossoverType, highPassCrossoverType, lowPassCutoffHz, highPassCutoffHz}, ' +
       'targetLevel: number (dB SPL), roomCurveSettings: {addRoomCurve, lowFreqRiseStartHz, lowFreqRiseEndHz, ' +
-      'lowFreqRiseSlopedBPerOctave, highFreqFallStartHz, highFreqFallSlopedBPerOctave} }'),
+      'lowFreqRiseSlopedBPerOctave, highFreqFallStartHz, highFreqFallSlopedBPerOctave}, matchTargetSettings }'),
 
   house_curve: z.unknown().optional()
     .describe('House curve configuration (for set_house_curve)')
@@ -100,7 +120,7 @@ export async function executeApiEQ(input: ApiEQInput): Promise<ToolResponse<ApiE
           data: {
             action: 'get_defaults',
             success: true,
-            message: 'EQ defaults retrieved (equaliser, target settings, target level, room curve settings)',
+            message: 'Retrieved available EQ defaults and match target settings',
             defaults
           }
         };
@@ -116,7 +136,7 @@ export async function executeApiEQ(input: ApiEQInput): Promise<ToolResponse<ApiE
           };
         }
 
-        const { success, updated, failed } = await client.setEQDefaults(validated.defaults as EQDefaults);
+        const { success, updated, failed } = await client.setEQDefaults(validated.defaults);
 
         let message: string;
         if (success) {

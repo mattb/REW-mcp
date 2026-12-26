@@ -6,6 +6,7 @@
  */
 
 import { z } from 'zod';
+import type { MatchTargetSettings } from './generated/rew-api.js';
 
 // Input calibration schema (used in api-audio.ts)
 export const InputCalibrationSchema = z.object({
@@ -168,12 +169,13 @@ export interface EqRoomCurveSettings {
   highFreqFallSlopedBPerOctave?: number;
 }
 
-// Composite view aggregating the four EQ default endpoints.
+// Composite view of global EQ defaults and target matching preferences.
 export interface EQDefaults {
   equaliser?: EqualiserEntry;
   targetSettings?: EqTargetSettings;
   targetLevel?: number;
   roomCurveSettings?: EqRoomCurveSettings;
+  matchTargetSettings?: MatchTargetSettings;
 }
 
 // Outcome of updating EQ defaults. Each section is its own REW request, so an

@@ -1625,13 +1625,14 @@ describe('REWApiClient', () => {
     });
   });
 
-  describe('EQ default settings (four split endpoints)', () => {
+  describe('EQ defaults and match target settings', () => {
     const equaliser = { manufacturer: 'Generic', model: 'Generic' };
     const targetSettings = { shape: 'Full range', lowPassCutoffHz: 1000, highPassCutoffHz: 100 };
     const roomCurveSettings = { addRoomCurve: false, lowFreqRiseStartHz: 200 };
 
-    it('should aggregate the four default-* endpoints in getEQDefaults', async () => {
+    it('should aggregate EQ defaults and match target settings', async () => {
       server.use(
+        http.get('http://127.0.0.1:4735/eq/match-target-settings', () => HttpResponse.json({ overallMaxBoostdB: 3 })),
         http.get('http://127.0.0.1:4735/eq/default-equaliser', () => HttpResponse.json(equaliser)),
         http.get('http://127.0.0.1:4735/eq/default-target-settings', () => HttpResponse.json(targetSettings)),
         http.get('http://127.0.0.1:4735/eq/default-target-level', () => HttpResponse.json(100.5)),
@@ -1643,10 +1644,12 @@ describe('REWApiClient', () => {
       expect(defaults.targetSettings).toEqual(targetSettings);
       expect(defaults.targetLevel).toBe(100.5);
       expect(defaults.roomCurveSettings).toEqual(roomCurveSettings);
+      expect(defaults.matchTargetSettings).toEqual({ overallMaxBoostdB: 3 });
     });
 
     it('should omit keys whose endpoint fails', async () => {
       server.use(
+        http.get('http://127.0.0.1:4735/eq/match-target-settings', () => new HttpResponse(null, { status: 404 })),
         http.get('http://127.0.0.1:4735/eq/default-equaliser', () => HttpResponse.json(equaliser)),
         http.get('http://127.0.0.1:4735/eq/default-target-settings', () => new HttpResponse(null, { status: 404 })),
         http.get('http://127.0.0.1:4735/eq/default-target-level', () => new HttpResponse(null, { status: 404 })),
@@ -1658,6 +1661,20 @@ describe('REWApiClient', () => {
       expect(defaults.targetSettings).toBeUndefined();
       expect(defaults.targetLevel).toBeUndefined();
       expect(defaults.roomCurveSettings).toBeUndefined();
+      expect(defaults.matchTargetSettings).toBeUndefined();
+    });
+
+    it.each([200, 400])('should PUT only supplied match settings and report HTTP %i', async status => {
+      let body: unknown;
+      server.use(http.put('http://127.0.0.1:4735/eq/match-target-settings', async ({ request }) => {
+        body = await request.json();
+        return new HttpResponse(null, { status });
+      }));
+      const matchTargetSettings = { overallMaxBoostdB: 0, allowLowShelf: false };
+      const result = await new REWApiClient().setEQDefaults({ matchTargetSettings });
+      expect(body).toEqual(matchTargetSettings);
+      expect(result.success).toBe(status === 200);
+      expect(status === 200 ? result.updated : result.failed).toEqual(['matchTargetSettings']);
     });
 
     it('should dispatch only provided keys in setEQDefaults', async () => {

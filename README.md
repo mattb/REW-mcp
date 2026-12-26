@@ -119,8 +119,11 @@ One server process runs one REW operation at a time. Use one controller per REW 
 | `rew_api_import` | Import measurement files into REW |
 | `rew_api_measurement_commands` | Execute per-measurement REW commands |
 | `rew_api_measurement_eq` | Manage per-measurement EQ, filters, and targets |
-| `rew_api_eq` | Global EQ defaults, house curves |
+| `rew_api_eq` | Global EQ defaults, house curves and match target settings |
 | `rew_api_groups` | Measurement group management |
+
+Use `rew_api_eq` with `get_defaults` to inspect `matchTargetSettings`. To change only the overall boost limit, send
+`{"action":"set_defaults","defaults":{"matchTargetSettings":{"overallMaxBoostdB":3}}}`.
 
 ### Prompts & Resources
 

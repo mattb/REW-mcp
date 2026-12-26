@@ -77,6 +77,14 @@ describe('executeApiEQ set_defaults', () => {
     expect(result.data?.message).toContain('Nothing to update');
   });
 
+  it('should reject invalid match settings before changing any defaults', async () => {
+    const result = await executeApiEQ({
+      action: 'set_defaults', defaults: { targetLevel: 75, matchTargetSettings: { overallMaxBoostdB: 1.5 } }
+    });
+    expect(result.error_type).toBe('validation_error');
+    expect(mockClient.setEQDefaults).not.toHaveBeenCalled();
+  });
+
   it('should require the defaults argument', async () => {
     const result = await executeApiEQ({ action: 'set_defaults' });
 

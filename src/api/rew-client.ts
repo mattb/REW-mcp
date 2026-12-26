@@ -2732,19 +2732,14 @@ export class REWApiClient {
     return response.status === 200;
   }
 
-  /**
-   * Get all default EQ settings as a composite view.
-   *
-   * REW API 0.9.5 removed the single GET /eq/defaults blob and split it into
-   * four typed endpoints; this aggregates them. Any endpoint that fails leaves
-   * its key undefined rather than failing the whole call.
-   */
+  /** Omit sections whose endpoint is unavailable. */
   async getEQDefaults(): Promise<EQDefaults> {
-    const [equaliser, targetSettings, targetLevel, roomCurveSettings] = await Promise.all([
+    const [equaliser, targetSettings, targetLevel, roomCurveSettings, match] = await Promise.all([
       this.getDefaultEqualiser(),
       this.getDefaultTargetSettings(),
       this.getDefaultTargetLevel(),
-      this.getDefaultRoomCurveSettings()
+      this.getDefaultRoomCurveSettings(),
+      this.request('GET', '/eq/match-target-settings')
     ]);
 
     const defaults: EQDefaults = {};
@@ -2752,14 +2747,17 @@ export class REWApiClient {
     if (targetSettings) defaults.targetSettings = targetSettings;
     if (targetLevel !== null) defaults.targetLevel = targetLevel;
     if (roomCurveSettings) defaults.roomCurveSettings = roomCurveSettings;
+    if (match.status === 200 && match.data && typeof match.data === 'object' && !Array.isArray(match.data)) {
+      defaults.matchTargetSettings = match.data as EQDefaults['matchTargetSettings'];
+    }
     return defaults;
   }
 
   /**
    * Set default EQ settings.
    *
-   * Dispatches each provided key to its dedicated endpoint (POST /eq/default-*).
-   * Keys left undefined are not touched. The four updates are independent in
+   * Dispatches each provided key to its dedicated endpoint.
+   * Keys left undefined are not touched. The updates are independent in
    * REW, so one can be rejected after another was applied; the result names
    * which sections went through and which did not. `success` is true only
    * when at least one section was sent and REW accepted all of them.
@@ -2782,6 +2780,11 @@ export class REWApiClient {
     }
     if (defaults.roomCurveSettings !== undefined) {
       record('roomCurveSettings', await this.setDefaultRoomCurveSettings(defaults.roomCurveSettings));
+    }
+    if (defaults.matchTargetSettings !== undefined) {
+      // REW uses PUT for partial changes and POST for full replacement.
+      const response = await this.request('PUT', '/eq/match-target-settings', defaults.matchTargetSettings);
+      record('matchTargetSettings', response.status === 200);
     }
     return { success: updated.length > 0 && failed.length === 0, updated, failed };
   }
