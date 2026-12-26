@@ -212,6 +212,17 @@ npm run lint         # ESLint
 npm run dev          # Watch mode
 ```
 
+### Live acceptance
+
+This optional test plays **two audible sweeps** with REW Pro on localhost. Select explicit Java input and output devices, a calibrated microphone with a shared calibration file and sensitivity, dBFS input readings, and a single sweep from REW. Stop input monitoring, set a comfortable playback volume, save your work and leave REW idle. Replace the patterns with the expected device names.
+
+```bash
+REW_LIVE_TEST=1 REW_ALLOW_AUDIO=1 REW_LIVE_INPUT_PATTERN='my microphone' \
+  REW_LIVE_OUTPUT_PATTERN='my interface' npm run test:live
+```
+
+The suite skips during CI and ordinary tests. It caps the sweep at −30 dBFS, enables clipping protection and limits SPL to 85 dB or the existing lower limit. Save the JSON line prefixed with `REW_LIVE_REPORT=` for endpoint status, created UUIDs and restoration checks. Device names and calibration paths are excluded from that line.
+
 ## Contributing
 
 Contributions welcome. See [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
