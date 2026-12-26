@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Read and partially update REW match target settings through `rew_api_eq`.
+- Added `rew_api_process_measurements` for discovering and executing REW batch processes.
 
 ## [2.0.0] - 2026-12-21
 

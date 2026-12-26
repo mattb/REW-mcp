@@ -35,6 +35,7 @@ import { executeOptimizeRoom, OptimizeRoomInputSchema } from './optimize-room.js
 import { executeApiMeasurementCommands, ApiMeasurementCommandsInputSchema } from './api-measurement-commands.js';
 import { executeApiMeasurementEQ, ApiMeasurementEQInputSchema } from './api-measurement-eq.js';
 import { executeApiImport, ApiImportInputSchema } from './api-import.js';
+import { executeApiProcessMeasurements, ApiProcessMeasurementsInputSchema } from './api-process-measurements.js';
 import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
@@ -187,6 +188,12 @@ export function registerTools(server: Server): () => Promise<void> {
           title: 'Measurement EQ',
           description: 'Manage per-measurement EQ settings via API. Actions: get_equaliser, set_equaliser, get_filters, set_filters, get_target, set_target, predicted_response, filter_response, match_target.',
           inputSchema: zodToJsonSchema(ApiMeasurementEQInputSchema)
+        },
+        {
+          name: 'rew_api_process_measurements',
+          title: 'Process Measurements',
+          description: 'Discover REW processing commands and arithmetic functions, execute a process on ordered measurement UUIDs, or inspect the global process result.',
+          inputSchema: zodToJsonSchema(ApiProcessMeasurementsInputSchema)
         },
         {
           name: 'rew_api_import',
@@ -385,6 +392,10 @@ async function dispatch(name: string, args: Record<string, unknown>, signal: Abo
 
     case 'rew_api_measurement_eq':
       result = await invoke(executeApiMeasurementEQ);
+      break;
+
+    case 'rew_api_process_measurements':
+      result = await invoke(executeApiProcessMeasurements);
       break;
 
     case 'rew_api_import':

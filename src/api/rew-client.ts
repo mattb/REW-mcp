@@ -232,7 +232,8 @@ export class REWApiClient {
   private async request(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
-    body?: unknown
+    body?: unknown,
+    signal?: AbortSignal
   ): Promise<REWApiResponse> {
     const url = `${this.baseUrl}${path}`;
     
@@ -246,7 +247,7 @@ export class REWApiClient {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        signal: controller.signal
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
       };
 
       if (body !== undefined) {
@@ -272,6 +273,7 @@ export class REWApiClient {
         data
       };
     } catch (error) {
+      signal?.throwIfAborted();
       if (controller.signal.aborted) {
         return {
           status: 408,
@@ -1820,15 +1822,27 @@ export class REWApiClient {
     };
   }
 
-  /**
-   * Get available arithmetic functions for combining measurements
-   */
-  async getArithmeticFunctions(): Promise<string[]> {
-    const response = await this.request('GET', '/measurements/arithmetic-functions');
-    if (response.status !== 200) {
-      return [];
+  private async processOptions(path: string): Promise<string[]> {
+    const response = await this.request('GET', path);
+    if (response.status !== 200) this.handleResponseError(response, path);
+    if (!Array.isArray(response.data) || !response.data.every(value => typeof value === 'string')) {
+      throw new REWApiError(`Invalid options from ${path}`, 'INVALID_RESPONSE', 200);
     }
-    return Array.isArray(response.data) ? response.data : [];
+    return response.data;
+  }
+
+  getArithmeticFunctions(): Promise<string[]> {
+    return this.processOptions('/measurements/arithmetic-functions');
+  }
+
+  getProcessCommands(): Promise<string[]> {
+    return this.processOptions('/measurements/process-commands');
+  }
+
+  async getProcessResult(): Promise<unknown> {
+    const response = await this.request('GET', '/measurements/process-result');
+    if (response.status !== 200) this.handleResponseError(response, 'Measurement process result');
+    return response.data;
   }
 
   /**
@@ -1894,18 +1908,23 @@ export class REWApiClient {
   async processMeasurements(
     uuids: string[],
     command: string,
-    parameters?: Record<string, unknown>
+    parameters?: Record<string, unknown>,
+    signal?: AbortSignal
   ): Promise<{
     success: boolean;
     status: number;
+    data: unknown;
   }> {
+    signal?.throwIfAborted();
     const response = await this.request('POST', '/measurements/process-measurements', {
       processName: command,
       measurementUUIDs: uuids,
       parameters: parameters ?? {},
-    });
+    }, signal);
+    if (response.status !== 200 && response.status !== 202) this.handleResponseError(response, command);
     return {
-      success: response.status === 200 || response.status === 202,
+      success: response.status === 200,
+      data: response.data,
       status: response.status,
     };
   }

@@ -2003,6 +2003,26 @@ describe('REWApiClient', () => {
       return { current: () => enabled, changes };
     }
 
+    describe('processMeasurements()', () => {
+      it.each(['timeout', 'cancel', 'busy'])('restores blocking after %s', async failure => {
+        const blocking = mockBlocking(false);
+        const controller = new AbortController();
+        server.use(http.post('http://127.0.0.1:4735/measurements/process-measurements', async () => {
+          if (failure === 'busy') return HttpResponse.json({ message: 'REW busy' }, { status: 503 });
+          if (failure === 'cancel') controller.abort();
+          await new Promise(resolve => setTimeout(resolve, 200));
+          return HttpResponse.json({});
+        }));
+        const client = new REWApiClient({ timeout: 100 });
+        const run = client.withBlockingMode(() =>
+          client.processMeasurements(['a', 'b'], 'Average', undefined, controller.signal));
+        if (failure === 'cancel') await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+        if (failure === 'timeout') await expect(run).rejects.toMatchObject({ code: 'TIMEOUT' });
+        if (failure === 'busy') await expect(run).rejects.toThrow(/REW busy/);
+        expect(blocking.changes).toEqual([true, false]);
+      });
+    });
+
     describe('executeArithmetic()', () => {
       it('should return the UUID from the blocking ProcessResult and restore blocking mode', async () => {
         const blocking = mockBlocking(false);
