@@ -383,7 +383,7 @@ describe('MCP Server Integration', () => {
         http.get(url + '/measurements/arithmetic-functions', () => HttpResponse.json(['A + B'])),
         http.get(url + '/measurements/process-result', () => {
           reads++;
-          return HttpResponse.json(result);
+          return HttpResponse.json(processed ? result : { processName: '', message: 'There is no process' });
         }),
         http.post(url + '/measurements/process-measurements', async ({ request }) => {
           expect(blocking).toBe(true);
@@ -406,9 +406,18 @@ describe('MCP Server Integration', () => {
       expect(blocking).toBe(false);
       expect(await call('execute', args)).toMatchObject({ status: 'error', error_type: 'pending' });
       expect(blocking).toBe(false);
-      expect(reads).toBe(0);
+      expect(reads).toBe(2);
       expect(await call('get_result')).toMatchObject({ result, scope: 'global' });
-      expect(reads).toBe(1);
+      expect(reads).toBe(3);
+      const stale = { processName: 'Vector average ID 10', message: 'Completed', results: result.results };
+      mswServer.use(
+        http.get(url + '/measurements/process-result', () => HttpResponse.json(stale)),
+        http.post(url + '/measurements/process-measurements', () =>
+          HttpResponse.json({ message: JSON.stringify(stale) }))
+      );
+      expect(await call('execute', { process_name: 'Vector average', measurement_uuids }))
+        .toMatchObject({ error_type: 'invalid_response', message: expect.stringContaining('previous process ID') });
+      expect(blocking).toBe(false);
     });
 
     it('binds an explicit endpoint only to the current call and rejects failed list refreshes', async () => {

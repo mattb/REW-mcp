@@ -70,28 +70,32 @@ export async function executeApiProcessMeasurements(
           return { status: 'error', error_type: 'validation_error', message: 'Unknown REW measurement UUID.' };
         }
         signal?.throwIfAborted();
+        const previous = ProcessResultSchema.safeParse(await client.getProcessResult());
         const response = await client.withBlockingMode(() =>
           client.processMeasurements(measurement_uuids, process_name, parameters, signal));
         if (!response.success) {
           return { status: 'error', error_type: 'pending', message: 'REW accepted the process. Check REW before retrying.' };
         }
         const result = completedResult(response.data, process_name);
+        if (previous.success && previous.data.processName === result.processName && / ID \d+$/.test(result.processName)) {
+          throw new REWApiError('REW returned the previous process ID. Check REW before retrying.', 'INVALID_RESPONSE', 200);
+        }
         const ids = new Set<string>();
         for (const entry of Object.values(result.results ?? {})) {
           const parsed = z.object({ UUID: z.string().uuid() }).safeParse(entry);
           if (parsed.success) ids.add(parsed.data.UUID);
         }
         const created = [...ids].filter(id => !before.has(id));
-        if (process_name === 'Arithmetic') {
-          const after = await client.listMeasurements();
-          if (created.length !== 1 || !after.some(m => m.uuid === created[0])) {
-            throw new REWApiError('Could not verify the new Arithmetic measurement', 'INVALID_RESPONSE', 200);
-          }
+        const modified = [...ids].filter(id => before.has(id));
+        const after = new Set((await client.listMeasurements()).map(m => m.uuid));
+        if ((process_name === 'Arithmetic' && created.length !== 1) ||
+            modified.some(id => !measurement_uuids.includes(id)) || [...ids].some(id => !after.has(id))) {
+          throw new REWApiError('Could not verify the process result UUIDs. Check REW before retrying.', 'INVALID_RESPONSE', 200);
         }
         return { status: 'success', data: {
           action, process_name, result,
           created_measurement_uuids: created,
-          modified_measurement_uuids: [...ids].filter(id => before.has(id))
+          modified_measurement_uuids: modified
         } };
       }
     }
