@@ -214,7 +214,11 @@ export async function captureMeasurement(
         const end = sweep.endFrequency ?? previous.endFrequency;
         if (start !== undefined && end !== undefined && start >= end)
           throw new Error('Sweep start must be below sweep end.');
-        restore(async () => requireAck(await client.setSweepConfig(previous), 'restoring sweep settings'));
+        restore(async () => {
+          requireAck(await client.setSweepConfig(previous), 'restoring sweep settings');
+          const restored = await client.getSweepConfig();
+          requireAck(keys.every((k) => restored[k] === previous[k]), 'restoring sweep settings');
+        });
         requireAck(await client.setSweepConfig(sweep), 'sweep settings');
         const current = await client.getSweepConfig();
         requireAck(
@@ -225,7 +229,10 @@ export async function captureMeasurement(
       if (request.notes !== undefined) {
         const previous = await client.getMeasureNotes();
         if (typeof previous !== 'string') throw new Error('Cannot restore the current measurement notes.');
-        restore(async () => requireAck(await client.setMeasureNotes(previous), 'restoring measurement notes'));
+        restore(async () => requireAck(
+          (await client.setMeasureNotes(previous)) && (await client.getMeasureNotes()) === previous,
+          'restoring measurement notes'
+        ));
         requireAck(await client.setMeasureNotes(request.notes), 'measurement notes');
       }
       const baseline = (await client.listMeasurements({ requireVerifiedIds: true })).map((m) => m.uuid);

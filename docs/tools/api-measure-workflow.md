@@ -41,6 +41,17 @@ This tool provides end-to-end measurement workflow automation. It handles:
       "type": "object",
       "properties": {
         "name": { "type": "string" },
+        "metadata": {
+          "type": "object",
+          "required": ["run_id", "condition_id"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "condition_id": { "type": "string", "minLength": 1 },
+            "label": { "type": "string" },
+            "notes": { "type": "string" },
+            "variables": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } }
+          }
+        },
         "level_dbfs": { "type": "number", "minimum": -60, "maximum": -12 },
         "start_freq_hz": { "type": "number", "default": 20 },
         "end_freq_hz": { "type": "number", "default": 20000 },
@@ -58,6 +69,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
             "properties": {
               "name": { "type": "string" },
               "output_channel": { "type": "string" },
+              "metadata": { "$ref": "#/properties/measurement/properties/metadata" },
               "notes": { "type": "string" }
             }
           }
@@ -87,7 +99,11 @@ Adjust pink noise to the target SPL using a running, calibrated REW SPL meter (m
 ### measure
 Select a named Java output with `measurement.output_channel`. If omitted, the current output must be recognizable. The server reads the route back before the sweep and verifies one new UUID after a completed command. It rejects a level above the current measurement setting. It restores the prior route after a confirmed stop or completion. Verify that the physical speakers match the labels in REW.
 
+Supply `measurement.metadata` to retain an experimental condition in REW. After restoring the settings, the workflow appends the requested name and a single `rew-mcp: {json}` line to the new measurement's notes. It sorts variable keys and verifies the saved text. Each verified capture returns `restoration: true` and includes `metadata` when tagging succeeds. If tagging fails, the tool returns an error with the captured UUID so you can inspect the measurement before retrying.
+
 ### measure_sequence
+Each step inherits `measurement.metadata`. Supply a complete `sequence.measurements[].metadata` object to override it.
+
 The default sequence measures left and then right. Custom sequences require an output per step or an explicit shared output. A failed step stops the sequence and returns the confirmed captures so far.
 
 ### read_manual_measurement
@@ -123,6 +139,11 @@ await rew_api_measure_workflow({
   action: "measure",
   measurement: {
     name: "Left Speaker - Listening Position",
+    metadata: {
+      run_id: "weekend-1",
+      condition_id: "baseline",
+      variables: { door_closed: true, offset_cm: 0 }
+    },
     output_channel: "left",
     start_freq_hz: 20,
     end_freq_hz: 20000

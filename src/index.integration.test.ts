@@ -84,6 +84,21 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_optimize_room');
     });
 
+    it('exposes sweep metadata and rejects nested variables before playback', async () => {
+      const { tools } = await mcpClient.listTools();
+      const workflow = tools.find(t => t.name === 'rew_api_measure_workflow');
+      expect(workflow?.inputSchema).toHaveProperty('properties.measurement.properties.metadata');
+      const result = await mcpClient.callTool({
+        name: 'rew_api_measure_workflow',
+        arguments: {
+          action: 'measure',
+          measurement: { metadata: { run_id: 'test', condition_id: 'a', variables: { nested: {} } } }
+        }
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain('validation_error');
+    });
+
     it('should have valid inputSchema for each tool', async () => {
       const { tools } = await mcpClient.listTools();
 

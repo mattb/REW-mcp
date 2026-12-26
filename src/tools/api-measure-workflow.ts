@@ -17,6 +17,14 @@ import {
   readLevel, requireAck, runExclusive, selectOutput, withSettings
 } from './measurement-run.js';
 
+const conditionMetadata = z.object({
+  run_id: z.string().trim().min(1),
+  condition_id: z.string().trim().min(1),
+  label: z.string().optional(),
+  notes: z.string().optional(),
+  variables: z.record(z.union([z.string(), z.number().finite(), z.boolean()])).optional()
+});
+
 // Input schema for workflow
 export const ApiMeasureWorkflowInputSchema = z.object({
   action: z.enum([
@@ -46,6 +54,7 @@ export const ApiMeasureWorkflowInputSchema = z.object({
 
   // Measurement options
   measurement: z.object({
+    metadata: conditionMetadata.optional().describe('Append the experimental condition to each verified sweep in REW'),
     name: z.string().optional()
       .describe('Measurement name/notes'),
     level_dbfs: playbackLevel.optional()
@@ -63,6 +72,7 @@ export const ApiMeasureWorkflowInputSchema = z.object({
   // Sequence options (for measure_sequence)
   sequence: z.object({
     measurements: z.array(z.object({
+      metadata: conditionMetadata.optional().describe('Replace the shared condition for this step'),
       name: z.string(),
       output_channel: outputChannel.optional()
         .describe('Select and verify this output before the sweep.'),
@@ -92,6 +102,8 @@ export interface WorkflowStatus {
 
 export interface MeasurementResult {
   success: boolean;
+  metadata?: z.infer<typeof conditionMetadata>;
+  restoration?: boolean;
   uuid?: string;
   name?: string;
   duration_ms?: number;
@@ -498,9 +510,11 @@ async function runMeasurements(
   for (const step of steps) {
     try {
       if (measurements.length && interval > 0) await delay(interval, signal);
+      const metadata = ('metadata' in step && step.metadata) || measurement?.metadata;
+      const name = ('notes' in step && step.notes) ? `${step.name} - ${step.notes}` : step.name;
       const result = await captureMeasurement(client, {
         ...measurement, output_channel: step.output_channel ?? measurement?.output_channel,
-        notes: ('notes' in step && step.notes) ? `${step.name} - ${step.notes}` : step.name
+        notes: metadata ? undefined : name
       }, signal);
       if (!result.success) {
         return {
@@ -508,7 +522,23 @@ async function runMeasurements(
           data: { action, success: false, message: result.message, measurements, baseline_measurement_ids: result.baseline }
         };
       }
-      measurements.push({ ...result, name: step.name ?? result.name });
+      const capture: MeasurementResult = { ...result, name: step.name ?? result.name, restoration: true };
+      measurements.push(capture);
+      if (metadata) {
+        const values = metadata.variables;
+        const variables = values && Object.fromEntries(
+          Object.keys(values).sort().map(key => [key, values[key]])
+        );
+        const line = `rew-mcp: ${JSON.stringify({ ...metadata, variables })}`;
+        const notes = name ? `${name}\n${line}` : line;
+        try {
+          await client.appendMeasurementNotes(result.uuid, notes);
+          capture.metadata = metadata;
+        } catch (error) {
+          capture.error = `Measurement ${result.uuid} was captured but metadata could not be verified. ${error instanceof Error ? error.message : ''}`;
+          throw new Error(capture.error, { cause: error });
+        }
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Measurement failed.';
       return {
