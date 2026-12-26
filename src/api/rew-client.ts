@@ -2421,6 +2421,18 @@ export class REWApiClient {
     };
   }
 
+  private isCompletedProcess(message?: string): boolean {
+    if (!message?.startsWith('{')) return false;
+    try {
+      const result: unknown = JSON.parse(message);
+      return !!result && typeof result === 'object' && 'processName' in result &&
+        typeof result.processName === 'string' && / ID \d+$/.test(result.processName) &&
+        'message' in result && result.message === 'Completed';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * POST an import and report the measurements it created.
    *
@@ -2429,7 +2441,7 @@ export class REWApiClient {
    * the first measurement of a multi-channel file, so the measurement list is
    * compared before and after to find them all.
    */
-  private async runImport(path: string, body: unknown, expected: number | null = 1): Promise<ImportResult> {
+  private async runImport(path: string, body: Record<string, unknown>, expected: number | null = 1): Promise<ImportResult> {
     this.requireImportPath(path);
     const before = await this.measurementUuids();
     const response = await this.withBlockingMode(() => this.request('POST', path, body));
@@ -2444,6 +2456,17 @@ export class REWApiClient {
     }
     const completion = /(?:^|\bID \d+ )completed(?:, measurement UUID ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?\.?$/i.exec(message?.trim() ?? '');
     if (!completion) {
+      // REW 0.9.5 can echo a previous process result even in blocking mode.
+      // For inline data only, verify the requested title and a single new UUID.
+      if (typeof body.identifier === 'string' && body.identifier && this.isCompletedProcess(message)) {
+        const after = await this.listMeasurements({ requireVerifiedIds: true });
+        const added = after.filter(m => !before.has(m.uuid));
+        if (after.length === before.size + 1 && added.length === 1 && added[0].name === body.identifier) {
+          const uuid = added[0].uuid;
+          return { success: true, uuid, uuids: [uuid], message: 'Verified imported measurement in REW.' };
+        }
+        return { success: false, message: 'Could not verify a unique new measurement with the requested title.' };
+      }
       return { success: false, message: message || 'REW did not confirm the import. Check the measurement list before retrying.' };
     }
     const named = completion[1];

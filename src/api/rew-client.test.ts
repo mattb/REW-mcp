@@ -2219,6 +2219,31 @@ describe('REWApiClient', () => {
         });
       });
 
+      it.each([
+        ['frequency', 'm2', [UUID_2], true],
+        ['impulse', 'm2', [UUID_2], true],
+        ['impulse', 'm1', [UUID_2], false],
+        ['frequency', 'm1', [], false],
+        ['frequency', 'm2', [UUID_2, 'extra'], false]
+      ] as const)('verifies %s data import %s against additions %j after a stale result', async (type, identifier, added, success) => {
+        mockBlocking(true);
+        const measurements = mockMeasurements([UUID_1]);
+        server.use(
+          http.post(`http://127.0.0.1:4735/import/${type}-response-data`, () => {
+            measurements.uuids.push(...added);
+            const previous = { processName: 'Generate RT60 ID 5', message: 'Completed' };
+            return HttpResponse.json({ message: JSON.stringify(previous) });
+          })
+        );
+        const client = new REWApiClient();
+        const result = type === 'frequency'
+          ? await client.importFrequencyResponseData({ identifier, startFreq: 20, freqStep: 1, magnitudes: [70, 71] })
+          : await client.importImpulseResponseData({ identifier, samples: [1, 0], sampleRate: 48000 });
+        expect(result.success).toBe(success);
+        expect(result.uuid).toBe(success ? UUID_2 : undefined);
+        if (success) expect(result.uuids).toEqual([UUID_2]);
+      });
+
       it('should send log-spaced frequency response data as Base64 with ppo', async () => {
         mockBlocking(true);
         mockMeasurements();
