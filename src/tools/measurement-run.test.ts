@@ -24,6 +24,7 @@ function simulatedREW() {
     '/audio/java/output-channels': ['L', 'R', 'L+R', 'LFE'],
     '/audio/java/output-channel': { channel: 'L+R' },
     '/measure/notes': 'original notes',
+    '/measure/commands': ['Measure', 'SPL', 'Cancel'],
     '/measure/level': { value: -24, unit: 'dBFS' },
     '/measure/sweep/configuration': { startFrequency: 20, endFrequency: 20000, length: '128k' },
     '/generator/signal': { signal: 'sine' },
@@ -37,6 +38,7 @@ function simulatedREW() {
     original: structuredClone(settings),
     measurements: [{ uuid: previous, title: 'Already open', name: 'Already open', notes: 'Saved' }],
     outputs: [] as unknown[],
+    commands: [] as string[],
     levels: [] as unknown[],
     generator: false,
     monitor: false,
@@ -106,6 +108,7 @@ function simulatedREW() {
             return Response.json({});
           }
           const id = ids[state.outputs.length];
+          state.commands.push(body.command);
           state.outputs.push((settings['/audio/java/output-channel'] as { channel: string }).channel);
           state.levels.push(settings['/measure/level']);
           state.onCapture();
@@ -153,8 +156,7 @@ function simulatedREW() {
             return Response.json(false, { status: 500 });
           if (path === '/measure/notes' && state.mode === 'notes failed' && body !== 'original notes')
             return Response.json(false, { status: 500 });
-          settings[path] =
-            path === '/measure/sweep/configuration' ? { ...(settings[path] as object), ...body } : body;
+          settings[path] = body;
           return Response.json(true);
         }
       }
@@ -185,6 +187,17 @@ describe('REW capture and playback with simulated HTTP', () => {
     measurementStore.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { available: ['SPL', 'Cancel'], expected: 'SPL' },
+    { available: ['Measure', 'SPL', 'Cancel'], expected: 'Measure' },
+    { available: [], expected: 'Measure' },
+  ])('uses the advertised sweep command for $available', async ({ available, expected }) => {
+    rew.settings['/measure/commands'] = available;
+    const result = await executeApiMeasureWorkflow({ action: 'measure' });
+    expect(result.status).toBe('success');
+    expect(rew.commands).toEqual([expected]);
   });
 
   const metadata = {
