@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `rew_api_process_measurements` for discovering and executing REW batch processes.
 - Record experimental conditions in REW measurement notes and report restoration for verified sweeps.
 - Select measurements by UUID and inspect the predicted sum and delay with `rew_api_alignment`.
+- Read group delay and distortion, update IR windows and generate RT60 through `rew_api_measurement_analysis`.
 
 ## [2.0.0] - 2026-12-21
 

@@ -120,6 +120,7 @@ One server process runs one REW operation at a time. Use one controller per REW 
 | `rew_api_import` | Import measurement files into REW |
 | [`rew_api_process_measurements`](docs/tools/api-process-measurements.md) | Run batch processes such as Arithmetic with `{"function":"A + B"}` |
 | `rew_api_measurement_commands` | Execute per-measurement REW commands |
+| [`rew_api_measurement_analysis`](docs/tools/api-measurement-analysis.md) | Read group delay and distortion, edit IR windows or generate RT60 for a live UUID |
 | `rew_api_measurement_eq` | Manage per-measurement EQ, filters, and targets |
 | `rew_api_eq` | Global EQ defaults, house curves and match target settings |
 | `rew_api_groups` | Measurement group management |

@@ -48,10 +48,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 29 tools', async () => {
+    it('should register exactly 30 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(29);
+      expect(tools).toHaveLength(30);
     });
 
     it('should register all expected tool names', async () => {
@@ -82,6 +82,7 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_api_calibrate_spl');
       expect(toolNames).toContain('rew_api_measurement_session');
       expect(toolNames).toContain('rew_api_process_measurements');
+      expect(toolNames).toContain('rew_api_measurement_analysis');
       expect(toolNames).toContain('rew_analyze_room');
       expect(toolNames).toContain('rew_optimize_room');
     });
@@ -120,6 +121,107 @@ describe('MCP Server Integration', () => {
         expect(typeof tool.description).toBe('string');
         expect(tool.description.length).toBeGreaterThan(10);
       }
+    });
+  });
+
+  describe('Live measurement analysis', () => {
+    const base = 'http://127.0.0.1:14007';
+    const uuid = 'c90e0345-39cd-4a31-b514-934cf8528ebb';
+    const measurement = base + '/measurements/' + uuid;
+    const call = (action: string, options = {}) => mcpClient.callTool({
+      name: 'rew_api_measurement_analysis',
+      arguments: { action, measurement_uuid: uuid, connection: { port: 14007 }, ...options }
+    });
+    let blocking: boolean;
+    beforeEach(() => {
+      blocking = false;
+      mswServer.use(
+        http.get(base + '/version', () => HttpResponse.json({ message: '5.40 API 0.9.5' })),
+        http.get(base + '/doc.json', () => HttpResponse.json({
+          swagger: '2.0', paths: { '/measurements/{id}/group-delay': { get: {} } }
+        })),
+        http.get(base + '/measurements', () => HttpResponse.json([{ uuid }])),
+        http.get(base + '/application/blocking', () => HttpResponse.json(blocking)),
+        http.post(base + '/application/blocking', async ({ request }) => {
+          blocking = await request.json() === true;
+          return HttpResponse.json({});
+        })
+      );
+    });
+
+    it('decodes delay in milliseconds and preserves all distortion columns', async () => {
+      const table = { columnHeaders: ['Freq', 'THD', 'Noise'], data: [[100, 2, 1]] };
+      mswServer.use(
+        http.get(measurement + '/group-delay', ({ request }) => {
+          expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ ppo: '48', smoothing: '1/12' });
+          return HttpResponse.json({ unit: 's', startFreq: 100, ppo: 48, magnitudes: 'PgAAAA==' });
+        }),
+        http.get(measurement + '/distortion', ({ request }) => {
+          expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ ppo: '24', unit: 'dBr' });
+          return HttpResponse.json(table);
+        })
+      );
+      const delay = await call('group_delay', { smoothing: '1/12', ppo: 48 });
+      expect(JSON.parse(delay.content[0].text).result.group_delay_ms).toEqual([125]);
+      const distortion = await call('distortion', { ppo: 24, unit: 'dBr' });
+      expect(JSON.parse(distortion.content[0].text).result).toEqual(table);
+    });
+
+    it('updates only requested window fields and reads back the settings', async () => {
+      const windows = { leftWindowWidthms: 10, addFDW: true, future: 'keep' };
+      mswServer.use(
+        http.get(measurement + '/ir-windows', () => HttpResponse.json(windows)),
+        http.put(measurement + '/ir-windows', async ({ request }) => {
+          const patch = await request.json();
+          expect(patch).toEqual({ leftWindowWidthms: 12 });
+          Object.assign(windows, patch);
+          return HttpResponse.json({});
+        })
+      );
+      expect(JSON.parse((await call('get_ir_windows')).content[0].text).result).toEqual(windows);
+      expect((await call('set_ir_windows', { windows: {} })).isError).toBe(true);
+      const update = await call('set_ir_windows', { windows: { leftWindowWidthms: 12 } });
+      expect(JSON.parse(update.content[0].text).result).toEqual({ leftWindowWidthms: 12, addFDW: true, future: 'keep' });
+      mswServer.use(http.put(measurement + '/ir-windows', () => HttpResponse.json({})));
+      expect((await call('set_ir_windows', { windows: { addFDW: false } })).isError).toBe(true);
+    });
+
+    it('requires completion before reading bands and restores blocking mode', async () => {
+      let reads = 0;
+      mswServer.use(
+        http.get(base + '/measurements/process-result', () =>
+          HttpResponse.json({ processName: 'Generate RT60 ID 2', message: 'Completed' })),
+        http.post(measurement + '/command', async ({ request }) => {
+          expect(blocking).toBe(true);
+          expect(await request.json()).toEqual({ command: 'Generate RT60', parameters: {
+            octaveFrac: '3', filterOrder: '6', zeroPhaseFiltered: 'true', reverseFiltered: 'false'
+          } });
+          return HttpResponse.json({ message: JSON.stringify({ processName: 'Generate RT60 ID 3', message: 'Completed' }) });
+        }),
+        http.get(measurement + '/rt60', ({ request }) => {
+          expect(new URL(request.url).searchParams.get('octaveFrac')).toBe('3');
+          reads++;
+          return HttpResponse.json({ '100': { fc: 100, T30: 0.4 } });
+        })
+      );
+      for (const action of ['generate_rt60', 'get_rt60']) {
+        const response = await call(action);
+        expect(JSON.parse(response.content[0].text).result.t30_seconds).toEqual([0.4]);
+        expect(blocking).toBe(false);
+      }
+      for (const status of [200, 202]) {
+        mswServer.use(http.post(measurement + '/command', () =>
+          HttpResponse.json({ message: 'Result not yet available' }, { status })));
+        expect((await call('generate_rt60')).isError).toBe(true);
+        expect(blocking).toBe(false);
+      }
+      for (const processName of ['Arithmetic ID 4', 'Generate RT60 ID 2']) {
+        mswServer.use(http.post(measurement + '/command', () => HttpResponse.json({
+          message: JSON.stringify({ processName, message: 'Completed' })
+        })));
+        expect((await call('generate_rt60')).isError).toBe(true);
+      }
+      expect(reads).toBe(2);
     });
   });
 

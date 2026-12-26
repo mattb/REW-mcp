@@ -985,6 +985,29 @@ export class REWApiClient {
     return validateApiResponse(WaterfallSchema, result, 'getWaterfallData');
   }
 
+  async generateRT60(uuid: string, parameters: Record<string, string>): Promise<void> {
+    const previous = await this.request('GET', '/measurements/process-result');
+    if (previous.status !== 200 && previous.status !== 404) this.handleResponseError(previous, 'Previous process result');
+    const priorName = (previous.data as { processName?: string } | null)?.processName;
+    const response = await this.withBlockingMode(() =>
+      this.request('POST', `/measurements/${uuid}/command`, { command: 'Generate RT60', parameters })
+    );
+    if (response.status !== 200 && response.status !== 202) this.handleResponseError(response, 'Generate RT60');
+    const message = responseMessage(response);
+    // A previous calculation may still be readable while the new one is pending.
+    // Only accept completion from this blocking command's own response.
+    let result: { processName?: string; message?: string } | null;
+    try {
+      result = JSON.parse(message ?? '') as typeof result;
+    } catch {
+      result = null;
+    }
+    if (response.status === 202 || !/^Generate RT60 ID \d+$/.test(result?.processName ?? '') ||
+        result?.processName === priorName || result?.message !== 'Completed') {
+      throw new REWApiError(`RT60 completion unconfirmed. ${message ?? ''}`.trim(), 'INVALID_RESPONSE', response.status);
+    }
+  }
+
   /**
    * Get RT60 data
    *
@@ -1743,26 +1766,29 @@ export class REWApiClient {
   /**
    * Get group delay data for a measurement
    */
-  async getGroupDelay(uuid: string, options?: { ppo?: number }): Promise<GroupDelayData> {
+  async getGroupDelay(uuid: string, options?: { ppo?: number; smoothing?: string }): Promise<GroupDelayData> {
     let path = `/measurements/${uuid}/group-delay`;
     if (this.supportsPath(path) === false) {
       throw new REWApiError('This REW build does not support group delay', 'NOT_FOUND', 404);
     }
-    if (options?.ppo) {
-      path += `?ppo=${options.ppo}`;
-    }
+    const params = new URLSearchParams();
+    if (options?.ppo) params.set('ppo', String(options.ppo));
+    if (options?.smoothing) params.set('smoothing', options.smoothing);
+    if (params.size) path += `?${params.toString()}`;
     const response = await this.request('GET', path);
     if (response.status !== 200) {
       this.handleResponseError(response, `Group delay for ${uuid}`);
     }
-    const data = response.data as FrequencyResponse | null;
-    if (typeof data?.magnitude !== 'string' || !data.magnitude || !isValidREWBase64(data.magnitude)) {
+    const data = response.data as (FrequencyResponse & { magnitudes?: string }) | null;
+    // Some REW builds use the plural field for group delay.
+    const magnitude = data?.magnitude ?? data?.magnitudes;
+    if (!data || typeof magnitude !== 'string' || !magnitude || !isValidREWBase64(magnitude)) {
       throw new REWApiError('Missing or invalid group delay float data', 'INVALID_RESPONSE', 200);
     }
     if (data.unit !== undefined && data.unit !== 's' && data.unit !== 'seconds') {
       throw new REWApiError('Expected group delay in seconds', 'INVALID_RESPONSE', 200);
     }
-    const { startFreq, ppo, freqStep, magnitude } = data;
+    const { startFreq, ppo, freqStep } = data;
     const validSpacing = ppo === undefined || ppo === 0
       ? typeof freqStep === 'number' && Number.isFinite(freqStep) && freqStep > 0
       : Number.isInteger(ppo) && ppo > 0 && startFreq !== 0 && (freqStep === undefined || freqStep === 0);
@@ -1781,10 +1807,17 @@ export class REWApiClient {
   }
 
   /**
-   * Get distortion data (THD + harmonics) for a measurement
+   * Preserve every distortion column, including the noise floor and fundamental.
    */
-  async getDistortion(uuid: string): Promise<DistortionData> {
-    const response = await this.request('GET', `/measurements/${uuid}/distortion`);
+  async getDistortionTable(uuid: string, options?: { ppo?: number; unit?: string }): Promise<{
+    columnHeaders: string[];
+    data: (number | null)[][];
+  }> {
+    const params = new URLSearchParams();
+    if (options?.ppo) params.set('ppo', String(options.ppo));
+    if (options?.unit) params.set('unit', options.unit);
+    const path = `/measurements/${uuid}/distortion`;
+    const response = await this.request('GET', params.size ? `${path}?${params.toString()}` : path);
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Distortion data for ${uuid}`);
     }
@@ -1792,9 +1825,18 @@ export class REWApiClient {
     // ("Freq (Hz)", "Fundamental (dB)", "THD (%)", "Noise (%)", "H2 (%)"..."H9 (%)")
     // and `data` is a row-per-frequency matrix of doubles (number[][] live,
     // despite the spec declaring a flat array).
-    const data = response.data as Omit<Distortion, 'data'> & { data?: number[][] };
-    const headers = data.columnHeaders ?? [];
-    const rows: number[][] = Array.isArray(data.data) ? data.data : [];
+    const data = response.data as Omit<Distortion, 'data'> & { data?: (number | null)[][] };
+    const { columnHeaders, data: rows } = data;
+    if (!Array.isArray(columnHeaders) || !columnHeaders.length || !columnHeaders.every(h => typeof h === 'string') ||
+        !Array.isArray(rows) || !rows.length || !rows.every(row => Array.isArray(row) &&
+          row.length === columnHeaders.length && row.every(value => value === null || Number.isFinite(value)))) {
+      throw new REWApiError('Invalid distortion table', 'INVALID_RESPONSE', 200);
+    }
+    return { ...data, columnHeaders, data: rows };
+  }
+
+  async getDistortion(uuid: string): Promise<DistortionData> {
+    const { columnHeaders: headers, data: rows } = await this.getDistortionTable(uuid);
 
     const colIndex = (predicate: (h: string) => boolean): number =>
       headers.findIndex((h) => predicate(h));
@@ -1837,6 +1879,12 @@ export class REWApiClient {
   async setIRWindows(uuid: string, windows: unknown): Promise<boolean> {
     const response = await this.request('POST', `/measurements/${uuid}/ir-windows`, windows);
     return response.status === 200;
+  }
+
+  /** PUT changes only the supplied window fields. POST replaces the settings. */
+  async updateIRWindows(uuid: string, windows: Record<string, unknown>): Promise<void> {
+    const response = await this.request('PUT', `/measurements/${uuid}/ir-windows`, windows);
+    if (response.status !== 200) this.handleResponseError(response, 'Updating IR windows');
   }
 
   // ============================================================
