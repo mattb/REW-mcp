@@ -309,6 +309,7 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
       expect((await client.getMeasurement(id)).name).toBe(marker);
       await claim(id, priorImport);
       importing = false;
+      expect(checks.import_client_confirmed).toBe(true);
       checks.import_points = points((await client.getFrequencyResponse(id)).spl_db);
     });
     expect([...undocumented]).toEqual([]);
