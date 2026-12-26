@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Record experimental conditions in REW measurement notes and report restoration for verified sweeps.
 - Select measurements by UUID and inspect the predicted sum and delay with `rew_api_alignment`.
 - Read group delay and distortion, update IR windows and generate RT60 through `rew_api_measurement_analysis`.
+- Read and edit Room Simulator settings and retrieve individual or summed responses with `rew_api_room_simulator`.
 
 ## [2.0.0] - 2026-12-21
 

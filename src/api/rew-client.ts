@@ -15,6 +15,8 @@ import {
   WaterfallSchema,
   RT60Schema,
   FrequencyResponseSchema,
+  RoomPositionSchema,
+  SourceConfigurationSchema,
   GroupDelaySchema,
   DistortionSchema,
   InputLevelsSchema,
@@ -35,6 +37,7 @@ import {
   type MeasurementNaming,
   type MeasureCommandResult,
   type RT60Data,
+  type FrequencyResponseData as SimulatedResponse,
   type CommandExecutionResult
 } from './schemas.js';
 import type {
@@ -3087,6 +3090,51 @@ export class REWApiClient {
       );
     }
     return false;
+  }
+
+  // ============================================================
+  // ROOM SIMULATOR
+  // ============================================================
+
+  async getRoomSimulatorValue(path: string): Promise<unknown> {
+    const response = await this.request('GET', `/roomsim/${path}`);
+    if (response.status !== 200) this.handleResponseError(response, `Room simulator ${path}`);
+    return response.data;
+  }
+
+  async setRoomSimulatorValue(path: string, value: unknown): Promise<void> {
+    const partial = ['room-size', 'absorptions', 'mic-posn-offsets', 'options'].includes(path);
+    // Source configuration and positions only support full replacement. Read
+    // coordinates in the requested units before retaining omitted dimensions.
+    if (path === 'head-position' || path.endsWith('/position') || path.endsWith('/configuration')) {
+      if (!value || typeof value !== 'object') throw new Error('Expected room simulator settings');
+      const unit = 'unit' in value && typeof value.unit === 'string' ? value.unit : undefined;
+      const current = await this.getRoomSimulatorValue(unit ? `${path}?unit=${encodeURIComponent(unit)}` : path);
+      const schema = path.endsWith('/configuration') ? SourceConfigurationSchema : RoomPositionSchema;
+      const parsed = schema.safeParse(current);
+      if (!parsed.success || (unit && parsed.data.unit !== unit)) {
+        throw new REWApiError(`Invalid room simulator ${path}`, 'INVALID_RESPONSE', 200);
+      }
+      value = { ...parsed.data, ...value };
+    }
+    const response = await this.request(partial ? 'PUT' : 'POST', `/roomsim/${path}`, value);
+    if (response.status !== 200) this.handleResponseError(response, `Setting room simulator ${path}`);
+  }
+
+  async getRoomSimulatorResponse(source?: string, micPosition = 'Main'): Promise<SimulatedResponse> {
+    const prefix = source ? `${encodeURIComponent(source)}/` : '';
+    const path = `${prefix}frequency-response?micposition=${encodeURIComponent(micPosition)}`;
+    const data = await this.getRoomSimulatorValue(path) as FrequencyResponse;
+    if (!data?.magnitude || !isValidREWBase64(data.magnitude) ||
+        (data.phase !== undefined && (!data.phase || !isValidREWBase64(data.phase)))) {
+      throw new REWApiError('Missing or invalid simulated response', 'INVALID_RESPONSE', 200);
+    }
+    const { frequencies_hz, magnitude, phase_degrees } = this.decodeFrequencyResponse(data);
+    if (!frequencies_hz.length || phase_degrees.length !== magnitude.length ||
+        !frequencies_hz.every(Number.isFinite) || !magnitude.every(Number.isFinite) || !phase_degrees.every(Number.isFinite)) {
+      throw new REWApiError('Invalid simulated frequency series', 'INVALID_RESPONSE', 200);
+    }
+    return { frequencies_hz, spl_db: magnitude, phase_degrees: data.phase ? phase_degrees : undefined };
   }
 
   // ============================================================

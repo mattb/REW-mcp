@@ -115,6 +115,7 @@ One server process runs one REW operation at a time. Use one controller per REW 
 | `rew_api_generator` | Signal generator: pink noise, sweeps, tones |
 | `rew_api_spl_meter` | Live SPL metering with A/C/Z weighting and Slow/Fast filters |
 | `rew_api_rta` | Real-time analyzer control and capture |
+| [`rew_api_room_simulator`](docs/tools/api-room-simulator.md) | Model a room and read individual or summed simulated responses |
 | `rew_api_list_measurements` | List loaded measurements |
 | `rew_api_get_measurement` | Fetch measurement data by UUID |
 | `rew_api_import` | Import measurement files into REW |
@@ -127,6 +128,8 @@ One server process runs one REW operation at a time. Use one controller per REW 
 
 Use `rew_api_eq` with `get_defaults` to inspect `matchTargetSettings`. To change only the overall boost limit, send
 `{"action":"set_defaults","defaults":{"matchTargetSettings":{"overallMaxBoostdB":3}}}`.
+
+For example, call `rew_api_room_simulator` with `{"action":"get_response","mic_position":"Main"}` to inspect the summed response at the main seat.
 
 ### Prompts & Resources
 

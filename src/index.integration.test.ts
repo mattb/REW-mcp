@@ -48,10 +48,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 30 tools', async () => {
+    it('should register exactly 31 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(30);
+      expect(tools).toHaveLength(31);
     });
 
     it('should register all expected tool names', async () => {
@@ -77,6 +77,7 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_api_alignment');
       expect(toolNames).toContain('rew_api_generator');
       expect(toolNames).toContain('rew_api_spl_meter');
+      expect(toolNames).toContain('rew_api_room_simulator');
       expect(toolNames).toContain('rew_api_measure_workflow');
       expect(toolNames).toContain('rew_api_check_levels');
       expect(toolNames).toContain('rew_api_calibrate_spl');
@@ -459,6 +460,118 @@ describe('MCP Server Integration', () => {
 
       // Verify mode distribution assessment
       expect(result.mode_distribution_assessment).toBeDefined();
+    });
+  });
+
+  describe('Room Simulator', () => {
+    const url = 'http://127.0.0.1:14004';
+    const call = async (action: string, args = {}) => {
+      const result = await mcpClient.callTool({
+        name: 'rew_api_room_simulator', arguments: { action, connection: { port: 14004 }, ...args }
+      });
+      return JSON.parse(result.content[0].text);
+    };
+
+    beforeEach(() => {
+      mswServer.use(
+        http.get(url + '/version', () => HttpResponse.json({ message: '5.40 API 0.9.5' })),
+        http.get(url + '/doc.json', () => HttpResponse.json({ swagger: '2.0', paths: {} })),
+        http.get(url + '/measurements', () => HttpResponse.json([])),
+        http.get(url + '/application/blocking', () => HttpResponse.json(false))
+      );
+    });
+
+    it('reads state and uses PUT for partial sections and POST for replacements', async () => {
+      const settings = {
+        'room-size': { width: 3, length: 5 }, 'room-is-sealed': true, absorptions: { floor: 0.2 },
+        'head-position': { unit: 'metres', fromRear: 3, fromFloor: 1, fromLeft: 2 }, 'mic-posn-offsets': { left: 0.1 },
+        options: { subsDelayms: 3 }, sources: { sources: ['Front Left'] }
+      };
+      const writes: unknown[] = [];
+      mswServer.use(
+        ...Object.entries(settings).map(([key, value]) =>
+          http.get(url + '/roomsim/' + key, () => HttpResponse.json(value))),
+        http.all(url + '/roomsim/:key', async ({ request, params }) => {
+          writes.push([request.method, params.key, await request.json()]);
+          return HttpResponse.json({});
+        })
+      );
+      expect((await call('get_state')).state).toMatchObject({ room_size: settings['room-size'], room_is_sealed: true });
+      const state = {
+        room_size: { width: 4 }, room_is_sealed: false, absorptions: { left: 0.5 }, head_position: { fromLeft: 1 },
+        mic_position_offsets: { right: 0.1 }, options: { subsDelayms: 4 }, sources: { sources: ['Sub'] }
+      };
+      expect((await call('update_state', { state })).updated).toEqual(Object.keys(state));
+      expect(writes).toEqual([
+        ['PUT', 'room-size', { width: 4 }], ['POST', 'room-is-sealed', false], ['PUT', 'absorptions', { left: 0.5 }],
+        ['POST', 'head-position', { unit: 'metres', fromRear: 3, fromFloor: 1, fromLeft: 1 }], ['PUT', 'mic-posn-offsets', { right: 0.1 }],
+        ['PUT', 'options', { subsDelayms: 4 }], ['POST', 'sources', { sources: ['Sub'] }]
+      ]);
+    });
+
+    it('reports sections already applied when a later update fails', async () => {
+      mswServer.use(
+        http.post(url + '/roomsim/room-is-sealed', () => HttpResponse.json({})),
+        http.put(url + '/roomsim/options', () => HttpResponse.json({ message: 'Bad options' }, { status: 400 }))
+      );
+      const state = { room_is_sealed: false, options: { subsDelayms: 1 } };
+      const result = await call('update_state', { state });
+      expect(result.status).toBe('error');
+      expect(result.message).toContain('Already updated: room_is_sealed');
+      expect((await call('update_source', { source: 'L' })).error_type).toBe('validation_error');
+    });
+
+    it('merges source changes with current settings in the requested units', async () => {
+      const source = 'Front Left';
+      const configuration = { invert: false, gaindB: 2, lfMinus3dBHz: 50, delayms: 0, enclosureType: 'Sealed' };
+      const writes: unknown[] = [];
+      mswServer.use(
+        http.get(url + '/roomsim/source-names', () => HttpResponse.json([source, 'Sub'])),
+        http.get(url + '/roomsim/sources', () => HttpResponse.json({ sources: [source] })),
+        http.get(url + '/roomsim/Front%20Left/position', ({ request }) =>
+          HttpResponse.json(new URL(request.url).searchParams.get('unit') === 'feet'
+            ? { unit: 'feet', fromRear: 10, fromLeft: 4, fromFloor: 3 } : { unit: 'metres', fromRear: 3 })),
+        http.get(url + '/roomsim/Front%20Left/configuration', () => HttpResponse.json(configuration)),
+        http.post(url + '/roomsim/Front%20Left/:key', async ({ request, params }) => {
+          writes.push([params.key, await request.json()]);
+          return HttpResponse.json({});
+        })
+      );
+      expect(await call('list_sources')).toMatchObject({ source_names: [source, 'Sub'], sources: { sources: [source] } });
+      expect(await call('get_source', { source })).toMatchObject({ position: { fromRear: 3 }, configuration: { invert: false } });
+      await call('update_source', { source, position: { unit: 'feet', fromLeft: 5 }, configuration: { invert: true } });
+      expect(writes).toEqual([
+        ['position', { unit: 'feet', fromRear: 10, fromLeft: 5, fromFloor: 3 }], ['configuration', { ...configuration, invert: true }]
+      ]);
+    });
+
+    it('refuses incomplete or mismatched position readbacks before replacement', async () => {
+      const source = 'L';
+      let writes = 0;
+      mswServer.use(
+        http.get(url + '/roomsim/L/position', () =>
+          HttpResponse.json({ unit: 'metres', fromRear: 3, fromFloor: 1, fromLeft: 1 })),
+        http.get(url + '/roomsim/L/configuration', () => HttpResponse.json({ message: 'unavailable' })),
+        http.post(url + '/roomsim/L/:key', () => { writes++; return HttpResponse.json({}); })
+      );
+      const update = (args: object) => call('update_source', { source, ...args });
+      expect((await update({ position: { unit: 'feet', fromLeft: 1 } })).error_type).toBe('invalid_response');
+      expect((await update({ configuration: { invert: true } })).error_type).toBe('invalid_response');
+      expect((await update({ position: {} })).error_type).toBe('validation_error');
+      expect(writes).toBe(0);
+    });
+
+    it('decodes summed and individual responses and rejects empty results', async () => {
+      const magnitude = 'P4AAAEAAAAA='; // big-endian float32 [1, 2]
+      mswServer.use(
+        http.get(url + '/roomsim/frequency-response', ({ request }) =>
+          HttpResponse.json(new URL(request.url).searchParams.get('micposition') === 'Main' ? { startFreq: 20, ppo: 1, magnitude } : {})),
+        http.get(url + '/roomsim/Sub/frequency-response', ({ request }) =>
+          HttpResponse.json(new URL(request.url).searchParams.get('micposition') === 'Left' ? { startFreq: 20, freqStep: 5, magnitude } : {}))
+      );
+      expect((await call('get_response')).response).toEqual({ frequencies_hz: [20, 40], spl_db: [1, 2] });
+      expect((await call('get_response', { source: 'Sub', mic_position: 'Left' })).response.frequencies_hz).toEqual([20, 25]);
+      expect((await call('get_response', { mic_position: 'unknown' })).error_type).toBe('invalid_response');
     });
   });
 
