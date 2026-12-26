@@ -182,6 +182,12 @@ export async function captureMeasurement(
   return client.withBlockingMode(() =>
     withSettings(async (restore) => {
       signal.throwIfAborted();
+      let command = request.command ?? 'Measure';
+      if (command === 'Measure') {
+        const commands = await client.getMeasureCommands();
+        if (!commands.includes('Measure') && commands.includes('SPL')) command = 'SPL';
+      }
+      signal.throwIfAborted();
       const priorLevel = readLevel(await client.getMeasureLevel());
       const level = request.level_dbfs ?? Math.min(priorLevel, -12);
       if (level > priorLevel) {
@@ -207,7 +213,8 @@ export async function captureMeasurement(
       if (request.sweep_length !== undefined) sweep.length = request.sweep_length;
       if (Object.keys(sweep).length) {
         const previous = await client.getSweepConfig();
-        const keys = Object.keys(sweep) as Array<keyof MeasSweepConfiguration>;
+        const requested = { ...previous, ...sweep };
+        const keys = Object.keys(requested) as Array<keyof MeasSweepConfiguration>;
         if (keys.some((k) => previous[k] === undefined))
           throw new Error('Cannot restore the current sweep settings.');
         const start = sweep.startFrequency ?? previous.startFrequency;
@@ -219,10 +226,10 @@ export async function captureMeasurement(
           const restored = await client.getSweepConfig();
           requireAck(keys.every((k) => restored[k] === previous[k]), 'restoring sweep settings');
         });
-        requireAck(await client.setSweepConfig(sweep), 'sweep settings');
+        requireAck(await client.setSweepConfig(requested), 'sweep settings');
         const current = await client.getSweepConfig();
         requireAck(
-          keys.every((k) => current[k] === sweep[k]),
+          keys.every((k) => current[k] === requested[k]),
           'requested sweep settings'
         );
       }
@@ -253,7 +260,7 @@ export async function captureMeasurement(
       };
       signal.addEventListener('abort', cancel, { once: true });
       try {
-        const result = await client.executeMeasureCommand(request.command ?? 'Measure');
+        const result = await client.executeMeasureCommand(command);
         if ([0, 202, 408, 504].includes(result.status)) cancel();
         if (cancellation) {
           stopped = await cancellation;
