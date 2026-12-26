@@ -35,7 +35,7 @@ function simulatedREW() {
   const state = {
     settings,
     original: structuredClone(settings),
-    measurements: [{ uuid: previous, title: 'Already open', name: 'Already open' }],
+    measurements: [{ uuid: previous, title: 'Already open', name: 'Already open', notes: 'Saved' }],
     outputs: [] as unknown[],
     levels: [] as unknown[],
     generator: false,
@@ -93,6 +93,12 @@ function simulatedREW() {
         }
         if (path in settings) return Response.json(settings[path]);
       } else {
+        if (request.method === 'PUT' && path === `/measurements/${ids[0]}`) {
+          expect(Object.keys(body)).toEqual(['notes']);
+          if (state.mode === 'metadata failed') return Response.json({}, { status: 500 });
+          if (state.mode !== 'metadata ignored') state.measurements[0].notes = body.notes;
+          return Response.json({});
+        }
         if (path === '/measure/command') {
           if (body.command === 'Cancel') {
             state.cancelAttempts++;
@@ -107,7 +113,7 @@ function simulatedREW() {
           if (state.mode === 'partial' && state.outputs.length === 2)
             return Response.json({ message: 'failed' }, { status: 500 });
           if (state.mode === 'empty') return Response.json({});
-          const measurement = { uuid: id, title: 'New', name: 'New' };
+          const measurement = { uuid: id, title: 'New', name: 'New', notes: String(settings['/measure/notes']) };
           state.measurements.unshift(measurement);
           if (state.mode === 'ambiguous') state.measurements.push({ ...measurement, uuid: ids[2] });
           if (state.mode === 'duplicate') state.measurements.push(measurement);
@@ -139,6 +145,8 @@ function simulatedREW() {
         if (path in settings) {
           if (path === '/generator/level' && state.generator) state.gainSteps.push(body.value);
           if (path === '/application/blocking' && !body && state.mode === 'ignored restore')
+            return Response.json(true);
+          if (path === '/measure/sweep/configuration' && state.outputs.length && state.mode === 'ignored sweep restore')
             return Response.json(true);
           if (path === '/audio/java/output-channel' && state.mode === 'ignored output') return Response.json(true);
           if (path === '/application/blocking' && state.mode === 'blocking failed' && body)
@@ -177,6 +185,50 @@ describe('REW capture and playback with simulated HTTP', () => {
     measurementStore.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  const metadata = {
+    run_id: 'run-1', condition_id: 'baseline', label: 'First', notes: 'Line one\nLine two',
+    variables: { width: 2, closed: true, surface: 'hard' }
+  };
+
+  it('appends a deterministic metadata line to the new UUID and verifies saved notes', async () => {
+    const result = await executeApiMeasureWorkflow({
+      action: 'measure',
+      measurement: { name: 'Trial', metadata, start_freq_hz: 30, output_channel: 'left', level_dbfs: -30 },
+    });
+    expect(result.status).toBe('success');
+    expect(result.data?.measurements).toMatchObject([{ uuid: ids[0], metadata, restoration: true }]);
+    const expected = { ...metadata, variables: { closed: true, surface: 'hard', width: 2 } };
+    expect(rew.measurements[0].notes).toBe(`original notes\nTrial\nrew-mcp: ${JSON.stringify(expected)}`);
+    expect(rew.measurements[1].notes).toBe('Saved');
+    expect(rew.settings).toEqual(rew.original);
+  });
+
+  it.each(['metadata failed', 'metadata ignored'])('keeps the UUID and stops when %s', async mode => {
+    rew.mode = mode;
+    const result = await executeApiMeasureWorkflow({
+      action: 'measure_sequence',
+      measurement: { metadata, start_freq_hz: 30, level_dbfs: -30 },
+      sequence: { delay_between_ms: 0 },
+    });
+    expect(result.status).toBe('error');
+    expect(result.data?.measurements).toMatchObject([{ uuid: ids[0], restoration: true }]);
+    expect(result.message).toContain(ids[0]);
+    expect(rew.outputs).toEqual(['L']);
+    expect(rew.settings).toEqual(rew.original);
+  });
+
+  it('detects an acknowledged sweep restoration that did not take effect', async () => {
+    rew.mode = 'ignored sweep restore';
+    const result = await executeApiMeasureWorkflow({
+      action: 'measure',
+      measurement: { metadata, start_freq_hz: 30, level_dbfs: -30 },
+    });
+    expect(result.status).toBe('error');
+    expect(result.message).toContain('restoring sweep settings');
+    expect(rew.settings['/measure/level']).toEqual(rew.original['/measure/level']);
+    expect(rew.settings['/application/blocking']).toBe(false);
   });
 
   it('switches the REW output between L and R, matches new UUIDs after reordering and restores settings', async () => {

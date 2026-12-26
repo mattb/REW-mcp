@@ -637,6 +637,21 @@ export class REWApiClient {
     };
   }
 
+  /** Append a line to the verified measurement without replacing REW's own notes. */
+  async appendMeasurementNotes(uuid: string, line: string): Promise<void> {
+    const previous = (await this.getMeasurement(uuid)).metadata.notes ?? '';
+    if (typeof previous !== 'string') {
+      throw new REWApiError('Invalid measurement notes', 'INVALID_RESPONSE', 200);
+    }
+    const notes = previous ? `${previous}\n${line}` : line;
+    const response = await this.request('PUT', `/measurements/${uuid}`, { notes });
+    if (response.status !== 200) this.handleResponseError(response, 'Updating measurement notes');
+    const saved = (await this.getMeasurement(uuid)).metadata.notes;
+    if (saved?.replace(/\r\n/g, '\n') !== notes.replace(/\r\n/g, '\n')) {
+      throw new REWApiError('REW did not retain the requested notes', 'INVALID_RESPONSE', 200);
+    }
+  }
+
   /**
    * Decode a REW `FrequencyResponse` object (base64 magnitude/phase plus a
    * frequency axis expressed either as `ppo` for log-spaced data or `freqStep`
