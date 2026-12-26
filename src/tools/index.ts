@@ -35,6 +35,7 @@ import { executeOptimizeRoom, OptimizeRoomInputSchema } from './optimize-room.js
 import { executeApiMeasurementCommands, ApiMeasurementCommandsInputSchema } from './api-measurement-commands.js';
 import { executeApiMeasurementEQ, ApiMeasurementEQInputSchema } from './api-measurement-eq.js';
 import { executeApiImport, ApiImportInputSchema } from './api-import.js';
+import { executeApiRoomSimulator, ApiRoomSimulatorInputSchema } from './api-room-simulator.js';
 import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
@@ -205,6 +206,12 @@ export function registerTools(server: Server): () => Promise<void> {
           title: 'Measurement Groups',
           description: 'Manage measurement groups via API. Actions: list, create, get, update, delete, list_measurements, add_measurement, remove_measurement. add_measurement moves a measurement into a group (membership is singular, so it leaves any previous group). remove_measurement leaves the measurement ungrouped; REW has no direct remove endpoint, so it is emulated by moving the measurement into a throwaway group and deleting that group.',
           inputSchema: zodToJsonSchema(ApiGroupsInputSchema)
+        },
+        {
+          name: 'rew_api_room_simulator',
+          title: 'Room Simulator',
+          description: 'Read or update REW Room Simulator settings and sources. Actions: get_state, update_state, list_sources, get_source, update_source, get_response (one source or the sum at a microphone position).',
+          inputSchema: zodToJsonSchema(ApiRoomSimulatorInputSchema)
         },
         {
           name: 'rew_api_rta',
@@ -397,6 +404,10 @@ async function dispatch(name: string, args: Record<string, unknown>, signal: Abo
 
     case 'rew_api_groups':
       result = await invoke(executeApiGroups);
+      break;
+
+    case 'rew_api_room_simulator':
+      result = await invoke(executeApiRoomSimulator);
       break;
 
     case 'rew_api_rta':

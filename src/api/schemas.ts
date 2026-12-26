@@ -348,6 +348,22 @@ export const RT60Schema = z.object({
 
 export type RT60Data = z.infer<typeof RT60Schema>;
 
+// Full Room Simulator settings needed for read-modify-write updates
+export const RoomPositionSchema = z.object({
+  unit: z.string().min(1),
+  fromRear: z.number().finite(),
+  fromLeft: z.number().finite(),
+  fromFloor: z.number().finite()
+}).passthrough();
+
+export const SourceConfigurationSchema = z.object({
+  lfMinus3dBHz: z.number().int(),
+  enclosureType: z.string(),
+  invert: z.boolean(),
+  delayms: z.number().int(),
+  gaindB: z.number().int()
+}).passthrough();
+
 // Frequency response data schema
 export const FrequencyResponseSchema = z.object({
   frequencies_hz: z.array(z.number()),
