@@ -48,10 +48,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 27 tools', async () => {
+    it('should register exactly 28 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(27);
+      expect(tools).toHaveLength(28);
     });
 
     it('should register all expected tool names', async () => {
@@ -80,6 +80,7 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_api_check_levels');
       expect(toolNames).toContain('rew_api_calibrate_spl');
       expect(toolNames).toContain('rew_api_measurement_session');
+      expect(toolNames).toContain('rew_api_process_measurements');
       expect(toolNames).toContain('rew_analyze_room');
       expect(toolNames).toContain('rew_optimize_room');
     });
@@ -344,6 +345,57 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Complete Tool Flows', () => {
+    it('discovers batch commands and uses only the blocking response to confirm each execution', async () => {
+      const name = 'rew_api_process_measurements';
+      const url = 'http://127.0.0.1:4735';
+      const measurement_uuids = [crypto.randomUUID(), crypto.randomUUID()];
+      const created = crypto.randomUUID();
+      const result = { processName: 'Arithmetic ID 9', message: 'Completed', results: { '1': { UUID: created } } };
+      let reads = 0;
+      let blocking = false;
+      let processed = false;
+      mswServer.use(
+        http.get(url + '/version', () => HttpResponse.json({ message: '5.40 API 0.9.5' })),
+        http.get(url + '/doc.json', () => HttpResponse.json({ swagger: '2.0', paths: {} })),
+        http.get(url + '/measurements', () => HttpResponse.json(
+          (processed ? [...measurement_uuids, created] : measurement_uuids).map(uuid => ({ uuid })))),
+        http.get(url + '/application/blocking', () => HttpResponse.json(blocking)),
+        http.post(url + '/application/blocking', async ({ request }) => {
+          blocking = await request.json() === true;
+          return HttpResponse.json({});
+        }),
+        http.get(url + '/measurements/process-commands', () => HttpResponse.json(['Arithmetic'])),
+        http.get(url + '/measurements/arithmetic-functions', () => HttpResponse.json(['A + B'])),
+        http.get(url + '/measurements/process-result', () => {
+          reads++;
+          return HttpResponse.json(result);
+        }),
+        http.post(url + '/measurements/process-measurements', async ({ request }) => {
+          expect(blocking).toBe(true);
+          expect(await request.json()).toEqual({
+            processName: 'Arithmetic', measurementUUIDs: measurement_uuids, parameters: { function: 'A + B' }
+          });
+          if (processed) return HttpResponse.json({ message: 'Arithmetic ID 10 in progress' }, { status: 202 });
+          processed = true;
+          return HttpResponse.json({ message: JSON.stringify(result) });
+        })
+      );
+      const call = async (action: string, args = {}) => {
+        const response = await mcpClient.callTool({ name, arguments: { action, connection: {}, ...args } });
+        return JSON.parse(response.content[0].text as string);
+      };
+      expect(await call('list_commands')).toMatchObject({ commands: ['Arithmetic'] });
+      expect(await call('list_arithmetic_functions')).toMatchObject({ functions: ['A + B'] });
+      const args = { measurement_uuids, process_name: 'Arithmetic', parameters: { function: 'A + B' } };
+      expect(await call('execute', args)).toMatchObject({ result, created_measurement_uuids: [created] });
+      expect(blocking).toBe(false);
+      expect(await call('execute', args)).toMatchObject({ status: 'error', error_type: 'pending' });
+      expect(blocking).toBe(false);
+      expect(reads).toBe(0);
+      expect(await call('get_result')).toMatchObject({ result, scope: 'global' });
+      expect(reads).toBe(1);
+    });
+
     it('binds an explicit endpoint only to the current call and rejects failed list refreshes', async () => {
       const name = 'rew_api_list_measurements';
       const { tools } = await mcpClient.listTools();
