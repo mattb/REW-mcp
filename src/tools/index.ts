@@ -33,6 +33,7 @@ import { executeApiMeasurementSession, ApiMeasurementSessionInputSchema } from '
 import { executeAnalyzeRoom, AnalyzeRoomInputSchema } from './analyze-room.js';
 import { executeOptimizeRoom, OptimizeRoomInputSchema } from './optimize-room.js';
 import { executeApiMeasurementCommands, ApiMeasurementCommandsInputSchema } from './api-measurement-commands.js';
+import { executeApiMeasurementAnalysis, ApiMeasurementAnalysisInputSchema } from './api-measurement-analysis.js';
 import { executeApiMeasurementEQ, ApiMeasurementEQInputSchema } from './api-measurement-eq.js';
 import { executeApiImport, ApiImportInputSchema } from './api-import.js';
 import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
@@ -181,6 +182,12 @@ export function registerTools(server: Server): () => Promise<void> {
           title: 'Measurement Commands',
           description: 'Execute per-measurement commands via API. Actions: list_commands (get available commands for a measurement), execute (run a command on a measurement).',
           inputSchema: zodToJsonSchema(ApiMeasurementCommandsInputSchema)
+        },
+        {
+          name: 'rew_api_measurement_analysis',
+          title: 'Measurement Analysis',
+          description: 'Read group delay in ms, distortion tables and IR windows, update individual IR window fields, or generate and retrieve RT60 bands for a live REW measurement UUID.',
+          inputSchema: zodToJsonSchema(ApiMeasurementAnalysisInputSchema)
         },
         {
           name: 'rew_api_measurement_eq',
@@ -381,6 +388,10 @@ async function dispatch(name: string, args: Record<string, unknown>, signal: Abo
 
     case 'rew_api_measurement_commands':
       result = await invoke(executeApiMeasurementCommands);
+      break;
+
+    case 'rew_api_measurement_analysis':
+      result = await invoke(executeApiMeasurementAnalysis);
       break;
 
     case 'rew_api_measurement_eq':

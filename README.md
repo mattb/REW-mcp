@@ -23,7 +23,7 @@ Connect [Room EQ Wizard](https://www.roomeqwizard.com) to an [MCP](https://model
 - **Resume a session.** Save the original export, mic position, speaker and layout with each capture. Identical names stay separate across restarts.
 - **Control playback.** Calibration checks the meter and requests Stop if a reading fails. An unconfirmed stop is reported so you can mute the output or stop playback in REW.
 
-[Release notes](https://github.com/koltyj/REW-mcp/releases/tag/v2.0.0) · [27 tools](#tools) · [4 prompts and 3 resource templates](#prompts--resources)
+[Release notes](https://github.com/koltyj/REW-mcp/releases/tag/v2.0.0) · [28 tools](#tools) · [4 prompts and 3 resource templates](#prompts--resources)
 
 ## Upgrading from 1.0
 
@@ -118,6 +118,7 @@ One server process runs one REW operation at a time. Use one controller per REW 
 | `rew_api_get_measurement` | Fetch measurement data by UUID |
 | `rew_api_import` | Import measurement files into REW |
 | `rew_api_measurement_commands` | Execute per-measurement REW commands |
+| [`rew_api_measurement_analysis`](docs/tools/api-measurement-analysis.md) | Read group delay and distortion, edit IR windows or generate RT60 for a live UUID |
 | `rew_api_measurement_eq` | Manage per-measurement EQ, filters, and targets |
 | `rew_api_eq` | Global EQ defaults, house curves |
 | `rew_api_groups` | Measurement group management |
