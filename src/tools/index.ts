@@ -24,6 +24,7 @@ import { executeApiGetMeasurement, ApiGetMeasurementInputSchema } from './api-ge
 import { executeTargetCompare, TargetCompareInputSchema } from './target-compare.js';
 import { executeApiMeasure, ApiMeasureInputSchema } from './api-measure.js';
 import { executeApiAudio, ApiAudioInputSchema } from './api-audio.js';
+import { executeApiAlignment, ApiAlignmentInputSchema } from './api-alignment.js';
 import { executeApiGenerator, ApiGeneratorInputSchema } from './api-generator.js';
 import { executeApiSPLMeter, ApiSPLMeterInputSchema } from './api-spl-meter.js';
 import { executeApiMeasureWorkflow, ApiMeasureWorkflowInputSchema } from './api-measure-workflow.js';
@@ -134,6 +135,12 @@ export function registerTools(server: Server): () => Promise<void> {
           title: 'Configure REW Audio',
           description: 'Configure REW audio devices via API. Actions: status, list_devices, set_input, set_output, set_sample_rate, get_channels (input, reference and output channel routing), set_input_channel, set_output_mapping, get_output_cal. Use to select measurement mic and output device.',
           inputSchema: zodToJsonSchema(ApiAudioInputSchema)
+        },
+        {
+          name: 'rew_api_alignment',
+          title: 'Align REW Measurements',
+          description: 'Inspect and configure the REW Alignment Tool, select measurements by UUID and predict their aligned sum. Actions: status, list_options, configure, align, get_result.',
+          inputSchema: zodToJsonSchema(ApiAlignmentInputSchema)
         },
         {
           name: 'rew_api_generator',
@@ -352,6 +359,10 @@ async function dispatch(name: string, args: Record<string, unknown>, signal: Abo
 
     case 'rew_api_audio':
       result = await invoke(executeApiAudio);
+      break;
+
+    case 'rew_api_alignment':
+      result = await invoke(executeApiAlignment);
       break;
 
     case 'rew_api_generator':

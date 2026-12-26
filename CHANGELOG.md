@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read and partially update REW match target settings through `rew_api_eq`.
 - Added `rew_api_process_measurements` for discovering and executing REW batch processes.
 - Record experimental conditions in REW measurement notes and report restoration for verified sweeps.
+- Select measurements by UUID and inspect the predicted sum and delay with `rew_api_alignment`.
 
 ## [2.0.0] - 2026-12-21
 

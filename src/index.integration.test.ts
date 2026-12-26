@@ -48,10 +48,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 28 tools', async () => {
+    it('should register exactly 29 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(28);
+      expect(tools).toHaveLength(29);
     });
 
     it('should register all expected tool names', async () => {
@@ -74,6 +74,7 @@ describe('MCP Server Integration', () => {
       expect(toolNames).toContain('rew_api_get_measurement');
       expect(toolNames).toContain('rew_api_measure');
       expect(toolNames).toContain('rew_api_audio');
+      expect(toolNames).toContain('rew_api_alignment');
       expect(toolNames).toContain('rew_api_generator');
       expect(toolNames).toContain('rew_api_spl_meter');
       expect(toolNames).toContain('rew_api_measure_workflow');
@@ -418,6 +419,23 @@ describe('MCP Server Integration', () => {
       expect(await call('execute', { process_name: 'Vector average', measurement_uuids }))
         .toMatchObject({ error_type: 'invalid_response', message: expect.stringContaining('previous process ID') });
       expect(blocking).toBe(false);
+    });
+
+    it('dispatches alignment actions through an explicit REW connection', async () => {
+      const url = 'http://127.0.0.1:14021';
+      mswServer.use(
+        http.get(url + '/version', () => HttpResponse.json({ message: '5.40 API 0.9.5' })),
+        http.get(url + '/doc.json', () => HttpResponse.json({ swagger: '2.0', paths: {} })),
+        http.get(url + '/measurements', () => HttpResponse.json([])),
+        http.get(url + '/application/blocking', () => HttpResponse.json(false)),
+        http.get(url + '/alignment-tool/commands', () => HttpResponse.json(['Align phase slopes'])),
+        http.get(url + '/alignment-tool/modes', () => HttpResponse.json(['Phase']))
+      );
+      const result = await mcpClient.callTool({
+        name: 'rew_api_alignment', arguments: { action: 'list_options', connection: { port: 14021 } }
+      });
+      expect(result.isError).toBe(false);
+      expect(result.content[0].text).toContain('Align phase slopes');
     });
 
     it('binds an explicit endpoint only to the current call and rejects failed list refreshes', async () => {

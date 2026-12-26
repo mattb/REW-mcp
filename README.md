@@ -106,6 +106,7 @@ One server process runs one REW operation at a time. Use one controller per REW 
 |------|-------------|
 | `rew_api_connect` | Connect to REW's REST API |
 | `rew_api_audio` | Configure input/output devices and sample rate |
+| [`rew_api_alignment`](docs/tools/api-alignment.md) | Predict the aligned sum of two REW measurements by UUID |
 | `rew_api_check_levels` | Verify mic gain (clipping/optimal/low zone feedback) |
 | `rew_api_calibrate_spl` | Semi-automated SPL calibration to target level |
 | `rew_api_measure` | Trigger sweeps, SPL readings, or configure measurement |

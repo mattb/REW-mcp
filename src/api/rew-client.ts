@@ -49,6 +49,8 @@ import type {
   Distortion,
   RT60Result,
   FilterSetting,
+  AlignmentCommand,
+  ProcessResult,
 } from './generated/rew-api.js';
 
 /**
@@ -800,8 +802,10 @@ export class REWApiClient {
       this.handleResponseError(response, `Impulse response for ${uuid}`);
     }
 
-    const rawData = response.data;
+    return this.decodeImpulseResponse(response.data);
+  }
 
+  private decodeImpulseResponse(rawData: unknown): ImpulseResponseData {
     // Validate structure before processing
     if (typeof rawData !== 'object' || rawData === null) {
       throw new REWApiError('Invalid impulse response data structure', 'INVALID_RESPONSE', 200);
@@ -839,6 +843,67 @@ export class REWApiClient {
     // Validate final structure
     validateApiResponse(ImpulseResponseSchema, result, 'getImpulseResponse');
     return result;
+  }
+
+  async getAlignmentValue(name: string): Promise<unknown> {
+    const response = await this.request('GET', `/alignment-tool/${name}`);
+    if (response.status !== 200) this.handleResponseError(response, `Alignment ${name}`);
+    return response.data;
+  }
+
+  async setAlignmentValue(name: string, value: unknown): Promise<boolean> {
+    const response = await this.request('POST', `/alignment-tool/${name}`, value);
+    if (response.status !== 200) this.handleResponseError(response, `Alignment ${name}`);
+    return true;
+  }
+
+  async getAlignmentCommands(): Promise<string[]> {
+    const commands = await this.getAlignmentValue('commands');
+    if (!Array.isArray(commands) || !commands.every(item => typeof item === 'string')) {
+      throw new REWApiError('Invalid alignment commands', 'INVALID_RESPONSE', 200);
+    }
+    return commands;
+  }
+
+  private checkAlignmentResult(data: unknown, expected?: string): ProcessResult {
+    const result = data as ProcessResult;
+    const name = result?.processName;
+    if (!name || (expected && name !== expected && !name.startsWith(expected + ' ID ')) ||
+        !/^completed\b/i.test(result.message ?? '')) {
+      throw new REWApiError('REW did not confirm alignment completion: ' + (result?.message ?? 'missing result'),
+        'INVALID_RESPONSE', 200);
+    }
+    return result;
+  }
+
+  async getAlignmentResult(): Promise<ProcessResult> {
+    return this.checkAlignmentResult(await this.getAlignmentValue('result'));
+  }
+
+  async executeAlignmentCommand(command: AlignmentCommand): Promise<ProcessResult> {
+    const response = await this.withBlockingMode(() => this.request('POST', '/alignment-tool/command', command));
+    if (response.status !== 200) this.handleResponseError(response, 'Alignment command');
+    const message = responseMessage(response);
+    const data: unknown = message?.trim().startsWith('{') ? JSON.parse(message) : response.data;
+    return this.checkAlignmentResult(data, command.command);
+  }
+
+  async getAlignmentFrequencyResponse(): Promise<FrequencyResponseData> {
+    const data = await this.getAlignmentValue('aligned-frequency-response') as FrequencyResponse;
+    const { frequencies_hz, magnitude, phase_degrees } = this.decodeFrequencyResponse(data);
+    if (!frequencies_hz.length || magnitude.length !== phase_degrees.length ||
+        !frequencies_hz.every(Number.isFinite) || !magnitude.every(Number.isFinite) || !phase_degrees.every(Number.isFinite)) {
+      throw new REWApiError('Missing or invalid aligned frequency response', 'INVALID_RESPONSE', 200);
+    }
+    return { frequencies_hz, spl_db: magnitude, phase_degrees: data.phase ? phase_degrees : [] };
+  }
+
+  async getAlignmentFilteredImpulseResponse(channel: 'a' | 'b'): Promise<ImpulseResponseData | undefined> {
+    const response = await this.request('GET', `/alignment-tool/filtered-impulse-response-${channel}`);
+    if ([400, 404, 204].includes(response.status)) return undefined;
+    if (response.status !== 200) this.handleResponseError(response, 'Filtered impulse response');
+    if (responseMessage(response)?.includes('no filtered impulse response')) return undefined;
+    return this.decodeImpulseResponse(response.data);
   }
 
   /**
