@@ -1747,10 +1747,15 @@ export class REWApiClient {
     const { columnHeaders, data: rows } = data;
     if (!Array.isArray(columnHeaders) || !columnHeaders.length || !columnHeaders.every(h => typeof h === 'string') ||
         !Array.isArray(rows) || !rows.length || !rows.every(row => Array.isArray(row) &&
-          row.length === columnHeaders.length && row.every(value => value === null || Number.isFinite(value)))) {
+          row.length >= 2 && row.length <= columnHeaders.length &&
+          row.every(value => value === null || Number.isFinite(value)))) {
       throw new REWApiError('Invalid distortion table', 'INVALID_RESPONSE', 200);
     }
-    return { ...data, columnHeaders, data: rows };
+    // REW omits unavailable trailing harmonics at high frequencies.
+    const matrix = rows.map(row => [
+      ...row, ...Array<null>(columnHeaders.length - row.length).fill(null)
+    ]);
+    return { ...data, columnHeaders, data: matrix };
   }
 
   async getDistortion(uuid: string): Promise<DistortionData> {

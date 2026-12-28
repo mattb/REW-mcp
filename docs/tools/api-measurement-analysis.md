@@ -5,7 +5,7 @@ Use a live `measurement_uuid` from `rew_api_list_measurements`. Each call return
 | Action | Options and result |
 |---|---|
 | `group_delay` | Optional `ppo` and `smoothing` (e.g. `"1/12"`). Returns `frequencies_hz` and `group_delay_ms`. |
-| `distortion` | Optional `ppo` and `unit` (e.g. `"dBr"`). Match `columnHeaders` to the columns of each row in `data`. |
+| `distortion` | Optional `ppo` and `unit` (e.g. `"dBr"`). Match `columnHeaders` to each row in `data`. Missing trailing values appear as `null`. |
 | `get_ir_windows` | Read current impulse response windows. |
 | `set_ir_windows` | Supply only the `windows` fields to change. Returns settings read back from REW. |
 | `generate_rt60` | Generate and read decay bands. Defaults to filter order 6, zero-phase filtering on and reverse filtering off. Override with `filter_order`, `zero_phase_filtered` and `reverse_filtered`. |

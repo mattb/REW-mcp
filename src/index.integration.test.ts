@@ -150,6 +150,16 @@ describe('MCP Server Integration', () => {
       expect(JSON.parse(distortion.content[0].text).result).toEqual(table);
     });
 
+    it('pads omitted trailing distortion values and rejects extra columns', async () => {
+      const columnHeaders = ['Freq', 'Fundamental', 'THD', 'H2', 'H3'];
+      const data = [[100, 70, 1, 0, 1], [16000, 60, 0]];
+      mswServer.use(http.get(measurement + '/distortion', () => HttpResponse.json({ columnHeaders, data })));
+      const response = await call('distortion');
+      expect(JSON.parse(response.content[0].text).result.data).toEqual([data[0], [16000, 60, 0, null, null]]);
+      data[0].push(2);
+      expect((await call('distortion')).isError).toBe(true);
+    });
+
     it('updates only requested window fields and reads back the settings', async () => {
       const windows = { leftWindowWidthms: 10, addFDW: true, future: 'keep' };
       mswServer.use(
