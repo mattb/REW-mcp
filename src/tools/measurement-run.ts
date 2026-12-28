@@ -198,12 +198,14 @@ export async function captureMeasurement(
       let stopped = true;
       if (level !== priorLevel) {
         restore(async () => {
-          if (stopped)
-            requireAck(
-              (await client.setMeasureLevel(priorLevel, 'dBFS')) &&
-                readLevel(await client.getMeasureLevel()) === priorLevel,
-              'restoring measurement level'
-            );
+          if (!stopped) return;
+          requireAck(await client.setMeasureLevel(priorLevel, 'dBFS'), 'restoring measurement level');
+          // REW can publish the new UUID before its level readback settles.
+          for (let attempt = 0; attempt < 10; attempt++) {
+            if (readLevel(await client.getMeasureLevel()) === priorLevel) return;
+            await delay(100);
+          }
+          throw new Error('REW did not confirm restoring measurement level.');
         });
         requireAck(await client.setMeasureLevel(level, 'dBFS'), 'measurement level');
       }

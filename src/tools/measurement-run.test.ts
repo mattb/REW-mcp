@@ -93,6 +93,10 @@ function simulatedREW() {
           if (state.mode === 'meter failure') return Response.json({}, { status: 500 });
           if (state.mode === 'meter timeout') throw new DOMException('Timed out', 'AbortError');
         }
+        if (path === '/measure/level' && state.mode === 'late level' && state.outputs.length) {
+          state.mode = 'normal';
+          return Response.json(state.levels[0]);
+        }
         if (path in settings) return Response.json(settings[path]);
       } else {
         if (request.method === 'PUT' && path === `/measurements/${ids[0]}`) {
@@ -199,6 +203,13 @@ describe('REW capture and playback with simulated HTTP', () => {
     const result = await executeApiMeasureWorkflow({ action: 'measure' });
     expect(result.status).toBe('success');
     expect(rew.commands).toEqual([expected]);
+  });
+
+  it('waits for a delayed level readback after a sweep', async () => {
+    rew.mode = 'late level';
+    const result = await executeApiMeasureWorkflow({ action: 'measure', measurement: { level_dbfs: -30 } });
+    expect(result.status).toBe('success');
+    expect(rew.settings).toEqual(rew.original);
   });
 
   it('verifies a new UUID after REW accepts SPL asynchronously', async () => {
