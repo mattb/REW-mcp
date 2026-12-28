@@ -223,6 +223,8 @@ REW_LIVE_TEST=1 REW_ALLOW_AUDIO=1 REW_LIVE_INPUT_PATTERN='my microphone' \
 
 The suite skips during CI and ordinary tests. It caps the sweep at −30 dBFS, enables clipping protection and limits SPL to 85 dB or the existing lower limit. Save the JSON line prefixed with `REW_LIVE_REPORT=` for endpoint status, created UUIDs and restoration checks. Device names and calibration paths are excluded from that line.
 
+Set `REW_LIVE_RAW_DIR` to a private directory outside the checkout to retain responses for offline debugging. Each run saves numbered response bodies, HTTP metadata and a report in its own directory, including on failure. These files may contain device names, paths, notes and measurement data. Keep them private.
+
 ## Contributing
 
 Contributions welcome. See [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md).

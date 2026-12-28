@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -41,6 +43,10 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
     commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     run_id: randomUUID(), checks, restored, endpoints, passed: false
   };
+  const directory = process.env.REW_LIVE_RAW_DIR && join(process.env.REW_LIVE_RAW_DIR, report.run_id);
+  if (directory) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  let sequence = 0;
+  let recordingError: unknown;
 
   async function call(tool: string, args: Record<string, unknown> = {}) {
     const reply = await mcp.callTool({ name: 'rew_api_' + tool, arguments: args }, undefined, { timeout: 120000 });
@@ -74,6 +80,19 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
       if (path !== '/doc.json' && !doc.paths[path]?.[method.toLowerCase()]) undocumented.add(key);
       const response = await request(url, options);
       endpoints[key] = response.status;
+      if (directory && new URL(url).origin === base) {
+        try {
+          const file = String(++sequence).padStart(4, '0') + '-' + path.split('/').pop()!.replace(/[^\w-]/g, '_');
+          const raw = Buffer.from(await response.clone().arrayBuffer());
+          writeFileSync(join(directory, file + '.body'), raw, { mode: 0o600 });
+          writeFileSync(join(directory, file + '.json'), JSON.stringify({
+            method, url, status: response.status, headers: Object.fromEntries(response.headers), bytes: raw.length
+          }), { mode: 0o600 });
+        } catch (error) {
+          // Keep returning responses so cleanup can complete even on a full disk.
+          recordingError ??= error;
+        }
+      }
       return response;
     });
 
@@ -207,6 +226,7 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
         const previous = await ids();
         const metadata = { run_id: report.run_id, condition_id: 'repeat-' + repeat, variables: { repeat } };
         await preflight();
+        if (recordingError) throw recordingError;
         const active = { ...before, protection: guarded };
         expect(isDeepStrictEqual(await settings(), active)).toBe(true);
         expect([...undocumented]).toEqual([]);
@@ -226,6 +246,11 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
         expect(notes?.includes(token)).toBe(true);
         await claim(id, previous);
         pendingSweep = undefined;
+        if (directory) {
+          for (const suffix of ['distortion', 'distortion?ppo=24&unit=dBr', 'ir-windows']) {
+            await fetch(base + '/measurements/' + id + '/' + suffix, { signal: AbortSignal.timeout(10000) });
+          }
+        }
         expect(notes?.includes('rew-mcp: ' + JSON.stringify(metadata))).toBe(true);
         expect(capture.metadata).toEqual(metadata);
         expect(capture.restoration).toBe(true);
@@ -238,11 +263,18 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
       const analyze = async (action: string, windows?: object) =>
         (await call('measurement_analysis', { action, measurement_uuid: a, windows })).result;
       checks.group_delay_points = points((await analyze('group_delay')).group_delay_ms);
-      const distortion = await analyze('distortion');
-      expect(distortion.columnHeaders.length).toBeGreaterThan(1);
-      expect(distortion.data.length).toBeGreaterThan(0);
-      expect(distortion.data[0]).toHaveLength(distortion.columnHeaders.length);
-      checks.distortion_rows = distortion.data.length;
+      // Defer a read-only analysis failure until the remaining checks have run.
+      let distortionError: unknown;
+      try {
+        const distortion = await analyze('distortion');
+        expect(distortion.columnHeaders.length).toBeGreaterThan(1);
+        expect(distortion.data.length).toBeGreaterThan(0);
+        expect(distortion.data[0]).toHaveLength(distortion.columnHeaders.length);
+        checks.distortion_rows = distortion.data.length;
+      } catch (error) {
+        distortionError = error;
+        checks.distortion_rows = 0;
+      }
       const windows = await analyze('get_ir_windows');
       const width = z.number().positive().parse(windows.rightWindowWidthms);
       try {
@@ -311,14 +343,18 @@ it.skipIf(!enabled)('verifies two microphone sweeps and restores REW', async () 
       importing = false;
       expect(checks.import_client_confirmed).toBe(true);
       checks.import_points = points((await client.getFrequencyResponse(id)).spl_db);
+      if (distortionError) throw distortionError;
     });
     expect([...undocumented]).toEqual([]);
+    if (recordingError) throw recordingError;
     report.passed = true;
   } finally {
     vi.unstubAllGlobals();
-    process.stdout.write('\nREW_LIVE_REPORT=' + JSON.stringify({ ...report, created_measurement_uuids: [...created] }) + '\n');
+    const summary = JSON.stringify({ ...report, created_measurement_uuids: [...created] });
+    process.stdout.write('\nREW_LIVE_REPORT=' + summary + '\n');
     await shutdown();
     await mcp.close();
     await server.close();
+    if (directory) writeFileSync(join(directory, 'report.json'), summary, { mode: 0o600 });
   }
 }, 600000);
