@@ -118,6 +118,7 @@ function simulatedREW() {
           if (state.mode === 'empty') return Response.json({});
           const measurement = { uuid: id, title: 'New', name: 'New', notes: String(settings['/measure/notes']) };
           state.measurements.unshift(measurement);
+          if (state.mode === 'async SPL') return Response.json({ message: 'Started' }, { status: 202 });
           if (state.mode === 'ambiguous') state.measurements.push({ ...measurement, uuid: ids[2] });
           if (state.mode === 'duplicate') state.measurements.push(measurement);
           if (state.mode === 'mismatched UUID') return Response.json({ uuid: previous });
@@ -198,6 +199,14 @@ describe('REW capture and playback with simulated HTTP', () => {
     const result = await executeApiMeasureWorkflow({ action: 'measure' });
     expect(result.status).toBe('success');
     expect(rew.commands).toEqual([expected]);
+  });
+
+  it('verifies a new UUID after REW accepts SPL asynchronously', async () => {
+    rew.mode = 'async SPL';
+    rew.settings['/measure/commands'] = ['SPL', 'Cancel'];
+    const result = await executeApiMeasureWorkflow({ action: 'measure' });
+    expect(result.data?.measurements?.[0].uuid).toBe(ids[0]);
+    expect(rew.cancelAttempts).toBe(0);
   });
 
   const metadata = {
@@ -304,7 +313,16 @@ describe('REW capture and playback with simulated HTTP', () => {
     expect(rew.levels).toEqual([{ value: -28, unit: 'dBFS' }]);
     expect(rew.settings).toEqual(rew.original);
     rew.response = 202;
-    expect((await executeApiMeasure({ action, config: { output_channel: 'left' } })).status).toBe('error');
+    vi.useFakeTimers();
+    try {
+      const pending = executeApiMeasure({ action, config: { output_channel: 'left' } });
+      await vi.advanceTimersByTimeAsync(61000);
+      expect((await pending).status).toBe('error');
+      expect(rew.cancelAttempts).toBe(1);
+      expect(rew.settings).toEqual(rew.original);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects empty sequences, unlabelled custom routes and levels above the ceiling', async () => {
