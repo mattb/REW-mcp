@@ -261,6 +261,23 @@ export async function captureMeasurement(
       signal.addEventListener('abort', cancel, { once: true });
       try {
         const result = await client.executeMeasureCommand(command);
+        // REW 0.9.9 accepts SPL asynchronously even with blocking enabled.
+        if (command === 'SPL' && result.status === 202 && !result.proLicenseRequired && !cancellation) {
+          const deadline = Date.now() + 60000;
+          try {
+            while (Date.now() < deadline) {
+              await delay(350, signal);
+              const current = await client.listMeasurements({ requireVerifiedIds: true });
+              if (current.length === baseline.length && current.every(m => baseline.includes(m.uuid))) continue;
+              const found = await findNewMeasurement(client, baseline);
+              signal.throwIfAborted();
+              return { success: true, ...found, level_dbfs: actual, duration_ms: Date.now() - started };
+            }
+          } catch {
+            // An interrupted or ambiguous poll also requires a confirmed stop.
+            cancel();
+          }
+        }
         if ([0, 202, 408, 504].includes(result.status)) cancel();
         if (cancellation) {
           stopped = await cancellation;
